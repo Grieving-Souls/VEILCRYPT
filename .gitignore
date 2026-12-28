@@ -1,0 +1,36 @@
+# Rust build output
+/target/
+
+# Crash dumps
+/core
+core.*
+
+# Local environment and credential files
+.env
+.env.*
+!.env.example
+!.env.template
+*.credentials
+*.credentials.*
+credentials.json
+secrets.json
+secrets.*.json
+
+# Private keys, certificates with private material, and keystores
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+id_ecdsa
+
+# Local passphrase/input files and logs
+passphrase.txt
+*.log
+
+# Published, deterministic interoperability vectors (test-only; never use in production)
+!/fixtures/v1/sender.key
+!/fixtures/v1/receiver.key
