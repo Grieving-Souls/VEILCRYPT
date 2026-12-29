@@ -21,9 +21,9 @@ struct Cli {
 
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
 enum ProfileArg {
-    /// QIM step 64, 2x chip repetition: higher capacity, intended for JPEG quality >= ~75.
+    /// Base QIM step 64, 2x chip repetition: higher capacity.
     Balanced,
-    /// QIM step 96, 4x chip repetition: lower capacity, more resilient to recompression.
+    /// Base QIM step 96, 4x chip repetition: lower capacity, more resilient.
     Robust,
 }
 
@@ -49,7 +49,7 @@ enum Cmd {
     },
     /// Encrypt a UTF-8 note into a JPEG for the sender and the receiver
     Embed {
-        /// Source JPEG (.jpg/.jpeg)
+        /// Source image (JPEG, PNG or WebP)
         #[arg(long)]
         input: PathBuf,
         /// Output JPEG (must not exist unless --force)
@@ -64,7 +64,7 @@ enum Cmd {
         /// Read the message from this file (UTF-8) instead of stdin
         #[arg(long)]
         message_file: Option<PathBuf>,
-        /// Read the passphrase (one line) from this inherited file descriptor instead of prompting
+        /// Read the passphrase (one line) from this inherited file descriptor instead of prompting (without it, stdin is used when it is not a terminal)
         #[arg(long)]
         passphrase_fd: Option<i32>,
         #[arg(long, value_enum, default_value_t = ProfileArg::Balanced)]
@@ -141,8 +141,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                 return Err(Error::new(ErrorKind::Io, format!("{}: already exists (use --force to overwrite)", output.display())));
             }
             util::write_new(&output, &jpeg, false, force)?;
-            eprintln!("embedded {} message bytes into {} (profile: {})", message.len(), output.display(), profile.name);
-            eprintln!("Recovery is measured for JPEG recompression; resizing, cropping and filters can destroy the note.");
+            eprintln!("embedded {} message bytes into {} (profile: {}, verified by read-back)", message.len(), output.display(), profile.name);
+            eprintln!("Recovery is measured for JPEG recompression, resizing, cropping, rotation and common filters; see docs/MEASUREMENTS.md.");
         }
         Cmd::Extract { input, key, out, passphrase_fd, force } => {
             let private = load_key(&key, KeyKind::Private)?;
@@ -170,11 +170,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             let jpeg = util::read_file(&input)?;
             let r = cryptwell::inspect(&jpeg)?;
             println!("image: {}x{} ({} full 8x8 luma blocks)", r.width, r.height, r.blocks);
-            println!("payload chips: {}", r.payload_chips);
+            println!("payload positions: {}", r.payload_positions);
             println!("capacity (balanced): up to {} compressed message bytes", r.capacity_balanced);
             println!("capacity (robust):   up to {} compressed message bytes", r.capacity_robust);
             match r.bootstrap {
-                Some(b) => println!("cryptwell bootstrap: present (version {}, profile {}, frame {} bytes)", b.version, Profile::from_id(b.profile)?.name, b.frame_len),
+                Some(b) => println!("cryptwell bootstrap: present (format 2, profile {}, grid {}x{} blocks, frame {} bytes)", Profile::from_id(b.profile)?.name, b.blocks_w, b.blocks_h, b.frame_len),
                 None => println!("cryptwell bootstrap: not detected"),
             }
         }

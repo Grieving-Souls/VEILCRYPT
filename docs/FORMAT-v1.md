@@ -1,3 +1,6 @@
+> **Superseded by format v2** (`FORMAT-v2.md`). Kept for reference only; cryptwell 0.2.0 does not
+> read v1 carriers.
+
 # Cryptwell format v1
 
 Status: **experimental (v1 draft)**. Frozen fields are byte-exact; the "Open items before stable"

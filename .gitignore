@@ -32,5 +32,5 @@ passphrase.txt
 *.log
 
 # Published, deterministic interoperability vectors (test-only; never use in production)
-!/fixtures/v1/sender.key
-!/fixtures/v1/receiver.key
+!/fixtures/v2/sender.key
+!/fixtures/v2/receiver.key

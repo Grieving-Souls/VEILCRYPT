@@ -147,6 +147,11 @@ impl Rs {
         s
     }
 
+    /// Number of nonzero syndromes (0 for a clean codeword).
+    pub fn syndrome_weight(&self, cw: &[u8]) -> usize {
+        self.syndromes(cw).iter().filter(|&&s| s != 0).count()
+    }
+
     fn errata_locator(&self, coef_pos: &[usize]) -> Vec<u8> {
         let mut loc = vec![1u8];
         for &p in coef_pos {

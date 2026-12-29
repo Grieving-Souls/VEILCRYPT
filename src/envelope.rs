@@ -43,8 +43,10 @@ pub const HEADER_LEN: usize = 40;
 pub const SLOT_LEN: usize = 1 + 12 + 1088 + 48;
 pub const BOOTSTRAP_PLAIN_LEN: usize = 48;
 pub const MAX_MSG_LEN: u32 = 1 << 20;
-pub const MAX_ARGON_M_KIB: u32 = 1 << 20; // 1 GiB
-pub const MAX_ARGON_T: u32 = 16;
+/// The KDF cost is pinned to the reference cost: a header may ask for *less*,
+/// never for more, so a crafted carrier cannot inflate the victim's work.
+pub const MAX_ARGON_M_KIB: u32 = 65_536;
+pub const MAX_ARGON_T: u32 = 3;
 pub const MAX_ARGON_P: u8 = 8;
 pub const ARGON_M_KIB: u32 = 65_536; // 64 MiB
 pub const ARGON_T: u32 = 3;
@@ -239,27 +241,41 @@ pub fn seal(
     Ok(Sealed { bytes: out })
 }
 
-/// Open the envelope with one recipient's private key and the shared passphrase.
-pub fn open(envelope: &[u8], passphrase: &[u8], recipient: Recipient, private_key: &[u8], bootstrap_plain: &[u8; BOOTSTRAP_PLAIN_LEN]) -> Result<Opened> {
+/// Header-derived state shared by both recipient slots (one Argon2id pass).
+pub struct Prepared {
+    argon: Zeroizing<[u8; 32]>,
+    salt: [u8; 16],
+}
+
+/// Validate the envelope header and derive the passphrase secret once.
+pub fn prepare(envelope: &[u8], passphrase: &[u8]) -> Result<Prepared> {
     let min = HEADER_LEN + 2 * SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN;
     if envelope.len() < min || envelope.len() > HEADER_LEN + 2 * SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN + MAX_MSG_LEN as usize {
         return Err(Error::new(ErrorKind::InvalidParameters, "envelope length"));
     }
     let header = &envelope[..HEADER_LEN];
-    let (msg_len, salt) = validate_header(header)?;
-    let mut kem_ct = [[0u8; 1088]; 2];
+    let (_msg_len, salt) = validate_header(header)?;
     for i in 0..2 {
         let s = &envelope[HEADER_LEN + i * SLOT_LEN..HEADER_LEN + (i + 1) * SLOT_LEN];
         if s[0] != Recipient::from_id(s[0] as u8)?.id() || i as u8 != s[0] {
             return Err(Error::new(ErrorKind::InvalidParameters, "slot order"));
         }
+    }
+    let argon = derive_passphrase_secret(passphrase, &salt, u32::from_le_bytes([header[14], header[15], header[16], header[17]]), u32::from_le_bytes([header[18], header[19], header[20], header[21]]), header[22])?;
+    Ok(Prepared { argon, salt })
+}
+
+/// Open the envelope with one recipient's private key and a prepared passphrase secret.
+pub fn open_prepared(envelope: &[u8], prepared: &Prepared, recipient: Recipient, private_key: &[u8], bootstrap_plain: &[u8; BOOTSTRAP_PLAIN_LEN]) -> Result<Opened> {
+    let header = &envelope[..HEADER_LEN];
+    let mut kem_ct = [[0u8; 1088]; 2];
+    for i in 0..2 {
+        let s = &envelope[HEADER_LEN + i * SLOT_LEN..HEADER_LEN + (i + 1) * SLOT_LEN];
         kem_ct[i].copy_from_slice(&s[13..13 + 1088]);
     }
-    // Logical bootstrap fields must match what the decoder recovered; they are authenticated below.
-    let argon = derive_passphrase_secret(passphrase, &salt, u32::from_le_bytes([header[14], header[15], header[16], header[17]]), u32::from_le_bytes([header[18], header[19], header[20], header[21]]), header[22])?;
     let slot = &envelope[HEADER_LEN + recipient.id() as usize * SLOT_LEN..HEADER_LEN + (recipient.id() as usize + 1) * SLOT_LEN];
     let ss = Zeroizing::new(keys::decapsulate(private_key, &slot[13..13 + 1088])?);
-    let k = wrap_key(&ss, &argon, &salt, recipient)?;
+    let k = wrap_key(&ss, &prepared.argon, &prepared.salt, recipient)?;
     let mut ad = Vec::with_capacity(HEADER_LEN + 1 + 1088);
     ad.extend_from_slice(header);
     ad.push(recipient.id());
@@ -281,9 +297,16 @@ pub fn open(envelope: &[u8], passphrase: &[u8], recipient: Recipient, private_ke
     let compressed = aead(&Zeroizing::new(dek.as_slice().try_into().unwrap()))
         .decrypt(Nonce::from_slice(&body[..12]), Payload { msg: &body[12..], aad: &cad })
         .map_err(|_| Error::new(ErrorKind::Authentication, "content rejected"))?;
+    let msg_len = u32::from_le_bytes([header[10], header[11], header[12], header[13]]);
     let message = decompress(&compressed, msg_len)?;
     let text = String::from_utf8(message).map_err(|_| Error::new(ErrorKind::Authentication, "plaintext is not UTF-8"))?;
     Ok(Opened { message: text.into_bytes() })
+}
+
+/// Open the envelope with one recipient's private key and the shared passphrase.
+pub fn open(envelope: &[u8], passphrase: &[u8], recipient: Recipient, private_key: &[u8], bootstrap_plain: &[u8; BOOTSTRAP_PLAIN_LEN]) -> Result<Opened> {
+    let prepared = prepare(envelope, passphrase)?;
+    open_prepared(envelope, &prepared, recipient, private_key, bootstrap_plain)
 }
 
 #[cfg(test)]

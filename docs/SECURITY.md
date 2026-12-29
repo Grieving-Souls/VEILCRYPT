@@ -24,10 +24,14 @@
 * **Sender authentication.** Anybody who knows both public keys and the passphrase can create a
   carrier that opens with those keys. Key possession proves nothing about who embedded the note.
 * **Invisibility.** The bootstrap is public and the QIM signal changes the image measurably
-  (≈ 29–37 dB luma PSNR). An observer can tell that a carrier carries a Cryptwell payload and can
-  read the version, profile, frame length and seed. They cannot read the note.
+  (≈ 28–36 dB luma PSNR on photographs; documents and flat images get a faint texture and a
+  slightly darker "paper"). An observer can tell that a carrier carries a Cryptwell payload and
+  can read the version, profile, grid size, repetition, frame length and seed. They cannot read
+  the note.
 * **Survival under arbitrary processing.** Only the transformations in
-  `docs/MEASUREMENTS.md` are measured. Resizing and cropping destroyed recovery in every test.
+  `docs/MEASUREMENTS.md` are measured. Resizing, block-aligned crops, padding, rotation, flips,
+  recompression and moderate filtering are recovered; crops that are not a multiple of 8 pixels,
+  aspect-ratio changes, small-angle rotation and heavy sharpening or blur are not.
 * **Forward secrecy or revocation.** A passphrase shared once stays valid for every carrier made
   with it; rotate the passphrase and key pairs for new traffic.
 * **Traffic analysis resistance, metadata removal, or protection against deletion** of the

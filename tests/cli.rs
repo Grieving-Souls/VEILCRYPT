@@ -140,16 +140,92 @@ fn wrong_passphrase_and_plain_image_fail_without_output() {
     // Plain image: no bootstrap -> recovery failure.
     let (code, _, _) = run(&["extract", "--input", src.to_str().unwrap(), "--key", alice.to_str().unwrap(), "--passphrase-fd", "0"], Some(b"correct horse battery\n"));
     assert_eq!(code, 2);
-    // Damaged carrier (byte-flipped in the middle): must not yield plaintext.
+    // Damaged carrier: the signal is destroyed by strong noise. Recovery must
+    // fail cleanly (exit 2 or 3) with no output at all -- never partial text.
     let mut bytes = fs::read(&out).unwrap();
-    let mid = bytes.len() / 2;
-    for b in bytes.iter_mut().skip(mid).step_by(97) {
-        *b ^= 0x01;
-    }
+    corrupt_pixels(&mut bytes, 40.0);
     fs::write(t.path("damaged.jpg"), &bytes).unwrap();
     let (code, stdout, _) = run(&["extract", "--input", t.path("damaged.jpg").to_str().unwrap(), "--key", alice.to_str().unwrap(), "--passphrase-fd", "0"], Some(b"correct horse battery\n"));
-    assert!(code != 0 || stdout == "secret text", "damaged image must fail cleanly or recover exactly");
-    assert!(stdout.is_empty() || stdout == "secret text");
+    assert_ne!(code, 0, "a destroyed carrier must not decode");
+    assert!(code == 2 || code == 3, "unexpected exit code {code}");
+    assert!(stdout.is_empty());
+}
+
+/// Decode, add Gaussian noise of `sigma` to every pixel and re-encode: the
+/// chip lattice is destroyed while the file stays a valid JPEG.
+fn corrupt_pixels(jpeg: &mut Vec<u8>, sigma: f32) {
+    let car = cryptwell::jpeg_signal::decode_source(jpeg).unwrap();
+    let mut car = cryptwell::jpeg_signal::Carrier { w: car.w, h: car.h, bw: car.bw, bh: car.bh, y: car.y.clone(), cb: car.cb.clone(), cr: car.cr.clone() };
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    for v in car.y.iter_mut() {
+        for _ in 0..4 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+        }
+        let u = ((state >> 11) as f32 + 1.0) / ((1u64 << 53) as f32 + 2.0);
+        let v2 = ((state >> 40) as f32 + 1.0) / ((1u64 << 24) as f32 + 2.0);
+        let g = (-2.0 * u.ln()).sqrt() * (2.0 * std::f32::consts::PI * v2).cos();
+        *v = (*v + sigma * g).clamp(0.0, 255.0);
+    }
+    *jpeg = cryptwell::jpeg_signal::encode_jpeg(&car, 90).unwrap();
+}
+
+#[test]
+fn png_input_and_stdin_passphrase_without_tty() {
+    let t = Tmp::new("png");
+    let (alice, alice_pub, bob, bob_pub) = setup(&t);
+    let src = t.path("src.png");
+    let (w, h) = (768u32, 768u32);
+    let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, ((x + y) % 256) as u8]));
+    img.save(&src).unwrap();
+    fs::write(t.path("m.txt"), "png carrier note").unwrap();
+    let out = t.path("carrier.jpg");
+    // No --passphrase-fd: the passphrase comes from stdin because there is no terminal.
+    let (code, _, err) = run(&["embed", "--input", src.to_str().unwrap(), "--output", out.to_str().unwrap(), "--sender-pub", alice_pub.to_str().unwrap(), "--receiver-pub", bob_pub.to_str().unwrap(), "--message-file", t.path("m.txt").to_str().unwrap()], Some(b"correct horse battery\n"));
+    assert_eq!(code, 0, "{err}");
+    let (code, stdout, err) = run(&["extract", "--input", out.to_str().unwrap(), "--key", bob.to_str().unwrap()], Some(b"correct horse battery\n"));
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(stdout, "png carrier note");
+}
+
+#[test]
+fn rotated_and_cropped_carriers_recover() {
+    let t = Tmp::new("geometry");
+    let (alice, alice_pub, bob, bob_pub) = setup(&t);
+    let src = t.path("src.jpg");
+    source_image(&src, 768, 768);
+    fs::write(t.path("m.txt"), "geometry note ✓").unwrap();
+    let out = t.path("carrier.jpg");
+    let (code, _, err) = run(&["embed", "--input", src.to_str().unwrap(), "--output", out.to_str().unwrap(), "--sender-pub", alice_pub.to_str().unwrap(), "--receiver-pub", bob_pub.to_str().unwrap(), "--message-file", t.path("m.txt").to_str().unwrap(), "--passphrase-fd", "0"], Some(b"correct horse battery\n"));
+    assert_eq!(code, 0, "{err}");
+    let bytes = fs::read(&out).unwrap();
+    let car = cryptwell::jpeg_signal::decode_source(&bytes).unwrap();
+    for o in 1..8u8 {
+        let (y, w, h) = cryptwell::jpeg_signal::orient(&car.y, car.w, car.h, o);
+        let rotated = cryptwell::jpeg_signal::encode_jpeg(&cryptwell::jpeg_signal::Carrier { w, h, bw: w / 8, bh: h / 8, y, cb: vec![128.0; w * h], cr: vec![128.0; w * h] }, 92).unwrap();
+        let path = t.path(&format!("rot{o}.jpg"));
+        fs::write(&path, &rotated).unwrap();
+        let (code, stdout, err) = run(&["extract", "--input", path.to_str().unwrap(), "--key", bob.to_str().unwrap(), "--passphrase-fd", "0"], Some(b"correct horse battery\n"));
+        assert_eq!(code, 0, "orientation {o}: {err}");
+        assert_eq!(stdout, "geometry note ✓");
+    }
+    // Crop whole blocks off the top-left (sub-block crops are a documented limit).
+    for (cx, cy) in [(8usize, 8usize), (16, 8)] {
+        let (cw, ch) = (car.w - cx, car.h - cy);
+        let mut y = vec![0f32; cw * ch];
+        for yy in 0..ch {
+            for xx in 0..cw {
+                y[yy * cw + xx] = car.y[(yy + cy) * car.w + xx + cx];
+            }
+        }
+        let cropped = cryptwell::jpeg_signal::encode_jpeg(&cryptwell::jpeg_signal::Carrier { w: cw, h: ch, bw: cw / 8, bh: ch / 8, y, cb: vec![128.0; cw * ch], cr: vec![128.0; cw * ch] }, 92).unwrap();
+        let path = t.path(&format!("crop{cx}.jpg"));
+        fs::write(&path, &cropped).unwrap();
+        let (code, stdout, err) = run(&["extract", "--input", path.to_str().unwrap(), "--key", bob.to_str().unwrap(), "--passphrase-fd", "0"], Some(b"correct horse battery\n"));
+        assert_eq!(code, 0, "crop {cx}: {err}");
+        assert_eq!(stdout, "geometry note ✓");
+    }
 }
 
 #[test]

@@ -1,11 +1,11 @@
 [package]
 name = "cryptwell"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.74"
 description = "Carry an encrypted note inside a JPEG image (ML-KEM-768 + Argon2id + ChaCha20-Poly1305)"
 license = "MIT"
-repository = "https://example.invalid/cryptwell"
+repository = "https://github.com/Grieving-Souls/VEILCRYPT"
 publish = false
 
 [[bin]]
@@ -14,7 +14,6 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-jpeg-decoder = "0.3"
 jpeg-encoder = "0.6"
 ml-kem = "0.2"
 generic-array = "0.14"
@@ -27,6 +26,9 @@ zeroize = { version = "1", features = ["derive"] }
 rpassword = "7"
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+zune-jpeg = "0.4"
+zune-core = "0.4"
 
 [profile.release]
 lto = true
@@ -39,3 +41,4 @@ opt-level = 1
 
 [dev-dependencies]
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }

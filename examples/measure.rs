@@ -1,16 +1,20 @@
-//! Recovery measurement harness.
+//! Recovery measurement harness (self-contained, no Python).
 //!
-//! Usage: cargo run --release --example measure -- <work_dir> <out_json> [python]
+//! Usage: cargo run --release --example measure -- <out_json> [work_dir]
 //!
-//! Builds a reproducible corpus, embeds a fixed UTF-8 fixture at each profile,
-//! applies named transformations with an independent JPEG encoder (Pillow /
-//! libjpeg-turbo) and reports exact-message recovery, PSNR, size and runtime.
+//! Builds a corpus of synthetic images, embeds a fixed UTF-8 note at each
+//! profile, applies transformations with the `image` crate's resamplers and
+//! filters (independent of the signal code) plus JPEG recompression, and
+//! reports exact-message recovery, PSNR, size and timing as JSON and markdown.
+//!
+//! The published table in docs/MEASUREMENTS.md additionally uses the
+//! independent Pillow / libjpeg-turbo harness in scripts/cwtest.py.
 
 use cryptwell::frame::Profile;
 use cryptwell::jpeg_signal;
 use cryptwell::{embed, extract, keys};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use image::{imageops, RgbImage};
+use std::path::PathBuf;
 use std::time::Instant;
 
 const FIXTURE: &str = "Meeting at 18:30 behind the old library. Bring the blue folder.\n会議は18時30分、古い図書館の裏で。青いフォルダを持ってきてください。\nПривет, встреча в 18:30 👨‍👩‍👧‍👦🧠 — vérifiez le code ✓\n";
@@ -18,13 +22,12 @@ const FIXTURE: &str = "Meeting at 18:30 behind the old library. Bring the blue f
 #[derive(Clone, Copy)]
 enum Kind {
     Photo,
-    Gradient,
-    Texture,
+    Document,
     Flat,
+    Dark,
 }
 
-fn make_image(kind: Kind, w: usize, h: usize) -> Vec<u8> {
-    let mut rgb = Vec::with_capacity(w * h * 3);
+fn make_image(kind: Kind, w: u32, h: u32) -> RgbImage {
     let mut state = 0x1234_5678_9abc_def0u64;
     let mut rnd = move || {
         state ^= state << 13;
@@ -32,116 +35,151 @@ fn make_image(kind: Kind, w: usize, h: usize) -> Vec<u8> {
         state ^= state << 17;
         state
     };
-    for y in 0..h {
-        for x in 0..w {
-            let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
-            let n = ((rnd() >> 40) as i32 % 25) - 12;
-            let (r, g, b) = match kind {
-                Kind::Photo => {
-                    let sky = (210.0 - 120.0 * fy + 20.0 * (fx * 9.0).sin()) as i32;
-                    let ground = (60.0 + 40.0 * (fx * 4.0 + fy * 7.0).sin()) as i32;
-                    if fy < 0.55 + 0.05 * (fx * 6.0).sin() { (sky, sky - 30, sky - 70) } else { (ground + 40, ground + 60, ground) }
+    RgbImage::from_fn(w, h, |x, y| {
+        let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+        let n = ((rnd() >> 40) as i32 % 25) - 12;
+        let (r, g, b) = match kind {
+            Kind::Photo => {
+                if fy < 0.55 + 0.05 * (fx * 6.0).sin() {
+                    let t = fy / 0.55;
+                    let sky = (90.0 + 125.0 * t + 20.0 * (fx * 9.0).sin()) as i32;
+                    (sky, sky - 30, sky + 35)
+                } else {
+                    let t = (fy - 0.55) / 0.45;
+                    (70 + 60 * t as i32, 110 + 20 * t as i32, 50 + 20 * t as i32)
                 }
-                Kind::Gradient => {
-                    let v = (127.5 + 120.0 * (fx - 0.5)) as i32;
-                    (v, (127.5 + 120.0 * (fy - 0.5)) as i32, 128)
+            }
+            Kind::Document => {
+                if (x / 8 * 7 + y / 8 * 3) % 5 == 0 && y % 8 >= 2 && y % 8 < 6 && x % 8 >= 1 {
+                    (0, 0, 0)
+                } else {
+                    (255, 255, 255)
                 }
-                Kind::Texture => {
-                    let t = ((fx * 90.0 + (fy * 70.0).sin() * 3.0).sin() * 60.0) as i32 + 128;
-                    (t, 255 - t, (t + 128) % 256)
-                }
-                Kind::Flat => (180, 170, 160),
-            };
-            let noise = match kind {
-                Kind::Photo => n,
-                Kind::Gradient => n / 2,
-                Kind::Texture => 0,
-                Kind::Flat => n / 3,
-            };
-            rgb.push((r + noise).clamp(0, 255) as u8);
-            rgb.push((g + noise).clamp(0, 255) as u8);
-            rgb.push((b + noise).clamp(0, 255) as u8);
-        }
-    }
+            }
+            Kind::Flat => (180, 170, 160),
+            Kind::Dark => (10 + n / 2, 10 + n / 2, 14 + n / 2),
+        };
+        let noise = match kind {
+            Kind::Photo => n,
+            Kind::Flat => n / 3,
+            _ => 0,
+        };
+        image::Rgb([(r + noise).clamp(0, 255) as u8, (g + noise).clamp(0, 255) as u8, (b + noise).clamp(0, 255) as u8])
+    })
+}
+
+fn to_jpeg(img: &RgbImage, quality: u8) -> Vec<u8> {
     let mut out = Vec::new();
-    let enc = jpeg_encoder::Encoder::new(&mut out, 92);
-    enc.encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).unwrap();
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, quality);
+    enc.encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb).unwrap();
     out
 }
 
-fn psnr_y(a: &[u8], b: &[u8]) -> f32 {
-    let ca = jpeg_signal::decode_image(a).unwrap();
-    let cb = jpeg_signal::decode_image(b).unwrap();
-    jpeg_signal::psnr(&ca.luma.y, &cb.luma.y)
+fn from_carrier(bytes: &[u8]) -> RgbImage {
+    let car = jpeg_signal::decode_source(bytes).unwrap();
+    RgbImage::from_fn(car.w as u32, car.h as u32, |x, y| {
+        let i = y as usize * car.w + x as usize;
+        let (yv, cb, cr) = (car.y[i], car.cb[i] - 128.0, car.cr[i] - 128.0);
+        image::Rgb([
+            (yv + 1.402 * cr).clamp(0.0, 255.0) as u8,
+            (yv - 0.344136 * cb - 0.714136 * cr).clamp(0.0, 255.0) as u8,
+            (yv + 1.772 * cb).clamp(0.0, 255.0) as u8,
+        ])
+    })
 }
 
-struct Case {
-    name: String,
-    path: PathBuf,
-}
-
-fn transform(python: &str, script: &Path, src: &Path, work: &Path, name: &str, op: &str, args: &[&str]) -> Option<Case> {
-    let dst = work.join(format!("{name}.jpg"));
-    let status = Command::new(python)
-        .arg("-I")
-        .arg(script)
-        .arg(src)
-        .arg(&dst)
-        .arg(op)
-        .args(args)
-        .status()
-        .ok()?;
-    if !status.success() {
-        return None;
+fn luma_psnr(a: &[u8], b: &[u8]) -> f32 {
+    let mut se = 0f64;
+    for (p, q) in a.chunks_exact(3).zip(b.chunks_exact(3)) {
+        let ya = 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
+        let yb = 0.299 * q[0] as f64 + 0.587 * q[1] as f64 + 0.114 * q[2] as f64;
+        se += (ya - yb) * (ya - yb);
     }
-    Some(Case { name: name.to_string(), path: dst })
+    let mse = se / (a.len() / 3) as f64;
+    if mse == 0.0 {
+        f32::INFINITY
+    } else {
+        (10.0 * (255.0f64 * 255.0 / mse).log10()) as f32
+    }
+}
+
+fn add_noise(img: &RgbImage, sigma: f32) -> RgbImage {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let p = img.get_pixel(x, y);
+        let mut g = [0f32; 3];
+        for v in g.iter_mut() {
+            let mut u1 = 0.0f32;
+            let mut u2 = 0.0f32;
+            for (k, u) in [&mut u1, &mut u2].into_iter().enumerate() {
+                for _ in 0..3 {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                }
+                let _ = k;
+                *u = ((state >> 11) as f32 + 1.0) / ((1u64 << 53) as f32 + 2.0);
+            }
+            *v = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos();
+        }
+        image::Rgb([(p.0[0] as f32 + sigma * g[0]).clamp(0.0, 255.0) as u8, (p.0[1] as f32 + sigma * g[1]).clamp(0.0, 255.0) as u8, (p.0[2] as f32 + sigma * g[2]).clamp(0.0, 255.0) as u8])
+    })
+}
+
+fn transform(img: &RgbImage, name: &str) -> Option<Vec<u8>> {
+    let (w, h) = (img.width(), img.height());
+    let out: Option<RgbImage> = match name {
+        "none" => Some(img.clone()),
+        "q95" | "q75" | "q50" | "q40" | "q30" | "q20" => return Some(to_jpeg(img, name[1..].parse().unwrap())),
+        "resize-75" => Some(imageops::resize(img, w * 3 / 4, h * 3 / 4, imageops::FilterType::Lanczos3)),
+        "resize-50" => Some(imageops::resize(img, w / 2, h / 2, imageops::FilterType::Lanczos3)),
+        "resize-150" => Some(imageops::resize(img, w * 3 / 2, h * 3 / 2, imageops::FilterType::Lanczos3)),
+        "crop-8" => Some(imageops::crop_imm(img, 0, 0, w - 8, h - 8).to_image()),
+        "crop-1" => Some(imageops::crop_imm(img, 0, 0, w - 1, h - 1).to_image()),
+        "rotate-90" => Some(imageops::rotate90(img)),
+        "rotate-180" => Some(imageops::rotate180(img)),
+        "flip-h" => Some(imageops::flip_horizontal(img)),
+        "blur-1" => Some(imageops::blur(img, 1.0)),
+        "unsharp" => Some(imageops::unsharpen(img, 2.0, 150)),
+        "brightness" => Some(imageops::brighten(img, 12)),
+        "contrast" => Some(imageops::contrast(img, 1.05)),
+        "noise-1" => Some(add_noise(img, 1.0)),
+        _ => None,
+    };
+    // Every transform is followed by a platform-like recompression at quality 90
+    // (the "none" case keeps the carrier as written).
+    out.map(|im| if name == "none" { to_jpeg(&im, 100) } else { to_jpeg(&im, 90) })
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let work = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("/tmp/cw-measure"));
-    let out_json = PathBuf::from(args.get(2).map(String::as_str).unwrap_or("docs/measurements.json"));
-    let python = args.get(3).cloned().unwrap_or_else(|| "python3".to_string());
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/transform.py");
+    let out_json = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("docs/measurements.json"));
+    let work = PathBuf::from(args.get(2).map(String::as_str).unwrap_or("/tmp/cw-measure"));
     std::fs::create_dir_all(&work).unwrap();
 
     let sender = keys::generate().unwrap();
     let receiver = keys::generate().unwrap();
     let passphrase = b"correct horse battery staple";
-    let corpus: Vec<(Kind, &str, usize, usize)> = vec![
+    let corpus: Vec<(Kind, &str, u32, u32)> = vec![
         (Kind::Photo, "photo", 1024, 1024),
-        (Kind::Gradient, "gradient", 1024, 1024),
-        (Kind::Texture, "texture", 1024, 1024),
         (Kind::Photo, "photo-hd", 1920, 1080),
         (Kind::Photo, "photo-small", 640, 640),
+        (Kind::Document, "document", 1024, 1024),
+        (Kind::Flat, "flat", 1024, 1024),
+        (Kind::Dark, "dark", 1024, 1024),
     ];
-    let transforms: Vec<(&str, &str, Vec<&str>)> = vec![
-        ("none", "none", vec![]),
-        ("q95", "recompress", vec!["95"]),
-        ("q85", "recompress", vec!["85"]),
-        ("q75", "recompress", vec!["75"]),
-        ("q60", "recompress", vec!["60"]),
-        ("q50", "recompress", vec!["50"]),
-        ("q40", "recompress", vec!["40"]),
-        ("q30", "recompress", vec!["30"]),
-        ("q75x2", "recompress-n", vec!["75", "2"]),
-        ("q75x3", "recompress-n", vec!["75", "3"]),
-        ("q50x3", "recompress-n", vec!["50", "3"]),
-        ("q75-strip", "quality-strip", vec!["75"]),
-        ("resize50", "resize", vec!["50"]),
-        ("crop75", "crop", vec!["75"]),
+    let transforms = [
+        "none", "q95", "q75", "q50", "q40", "q30", "q20", "resize-75", "resize-50", "resize-150", "crop-8", "crop-1", "rotate-90", "rotate-180", "flip-h", "blur-1", "unsharp",
+        "brightness", "contrast", "noise-1",
     ];
 
     let mut results: Vec<serde_json::Value> = Vec::new();
-    println!("| image | profile | transform | recovery | extract ms | PSNR dB | embedded KiB |");
+    println!("| image | profile | transform | recovery | extract ms | PSNR dB | carrier KiB |");
     println!("|---|---|---|---|---|---|---|");
-    let mut any_pillow = false;
     for (kind, cname, w, h) in &corpus {
-        let src_path = work.join(format!("{cname}-src.jpg"));
-        std::fs::write(&src_path, make_image(*kind, *w, *h)).unwrap();
-        let src = std::fs::read(&src_path).unwrap();
+        let src = to_jpeg(&make_image(*kind, *w, *h), 92);
+        let src_img = image::load_from_memory(&src).unwrap().to_rgb8();
         for profile in [Profile::BALANCED, Profile::ROBUST] {
-            let t0 = Instant::now();
             let embedded = match embed(&src, FIXTURE.as_bytes(), passphrase, &sender.public, &receiver.public, profile) {
                 Ok(e) => e,
                 Err(e) => {
@@ -150,53 +188,27 @@ fn main() {
                     continue;
                 }
             };
-            let embed_ms = t0.elapsed().as_millis();
-            let psnr = psnr_y(&src, &embedded);
-            let emb_path = work.join(format!("{cname}-{}-embedded.jpg", profile.name));
-            std::fs::write(&emb_path, &embedded).unwrap();
-            let inspect = cryptwell::inspect(&embedded).unwrap();
-            eprintln!("{cname} {}: embed {embed_ms} ms, PSNR {psnr:.2} dB, capacity balanced {} robust {}", profile.name, inspect.capacity_balanced, inspect.capacity_robust);
-            for (tname, op, targs) in &transforms {
-                let case = if *op == "none" {
-                    Some(Case { name: tname.to_string(), path: emb_path.clone() })
-                } else {
-                    let c = transform(&python, &script, &emb_path, &work, &format!("{cname}-{}-{tname}", profile.name), op, targs);
-                    if c.is_some() {
-                        any_pillow = true;
-                    }
-                    c
-                };
-                let Some(case) = case else {
-                    println!("| {cname} | {} | {tname} | (tool unavailable) | - | - | - |", profile.name);
-                    continue;
-                };
-                let bytes = std::fs::read(&case.path).unwrap();
-                let t1 = Instant::now();
+            let psnr = luma_psnr(src_img.as_raw(), from_carrier(&embedded).as_raw());
+            std::fs::write(work.join(format!("{cname}-{}-carrier.jpg", profile.name)), &embedded).unwrap();
+            for t in transforms {
+                let Some(bytes) = transform(&from_carrier(&embedded), t) else { continue };
+                let t0 = Instant::now();
                 let outcome = extract(&bytes, passphrase, &receiver.private);
-                let extract_ms = t1.elapsed().as_millis();
+                let ms = t0.elapsed().as_millis();
                 let ok = outcome.as_ref().map(|m| m.as_slice() == FIXTURE.as_bytes()).unwrap_or(false);
-                let detail = match &outcome {
+                let failure = match &outcome {
                     Ok(_) => String::new(),
                     Err(e) => format!("{:?}", e.kind),
                 };
-                println!("| {cname} | {} | {tname} | {} | {extract_ms} | {psnr:.2} | {:.1} |", profile.name, if ok { "yes" } else { "no" }, embedded.len() as f32 / 1024.0);
-                if !ok {
-                    eprintln!("    failure: {detail}");
-                }
+                println!("| {cname} | {} | {t} | {} | {ms} | {psnr:.2} | {:.1} |", profile.name, if ok { "yes" } else { "no" }, embedded.len() as f32 / 1024.0);
                 results.push(serde_json::json!({
-                    "image": cname, "width": w, "height": h, "profile": profile.name, "transform": tname,
-                    "recovered": ok, "failure": detail, "extract_ms": extract_ms, "embed_ms": embed_ms,
-                    "psnr_db": psnr, "embedded_bytes": embedded.len(), "source_bytes": src.len(),
-                    "capacity_balanced": inspect.capacity_balanced, "capacity_robust": inspect.capacity_robust,
+                    "image": cname, "profile": profile.name, "transform": t, "recovered": ok, "failure": failure,
+                    "extract_ms": ms, "psnr_db": psnr, "carrier_bytes": embedded.len(), "source_bytes": src.len(),
                 }));
             }
         }
     }
-    let report = serde_json::json!({
-        "fixture_bytes": FIXTURE.len(),
-        "pillow_available": any_pillow,
-        "results": results,
-    });
+    let report = serde_json::json!({ "fixture_bytes": FIXTURE.len(), "results": results });
     std::fs::create_dir_all(out_json.parent().unwrap()).unwrap();
     std::fs::write(&out_json, serde_json::to_string_pretty(&report).unwrap()).unwrap();
     eprintln!("wrote {}", out_json.display());

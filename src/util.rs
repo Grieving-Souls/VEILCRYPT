@@ -76,7 +76,14 @@ pub fn read_passphrase_fd(fd: i32) -> Result<Zeroizing<Vec<u8>>> {
     Ok(buf)
 }
 
+/// Passphrase entry: no-echo prompt when stdin is a terminal (with confirmation
+/// when `confirm`), otherwise one line read from stdin / the inherited fd.
+/// Passing the passphrase as an argument or environment variable is never needed.
 pub fn prompt_passphrase(confirm: bool) -> Result<Zeroizing<Vec<u8>>> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        return read_passphrase_fd(0);
+    }
     let p = Zeroizing::new(
         rpassword::prompt_password("Passphrase: ").map_err(|e| Error::new(ErrorKind::Io, format!("prompt: {e}")))?.into_bytes(),
     );
