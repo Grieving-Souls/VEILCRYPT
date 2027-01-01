@@ -1,6 +1,6 @@
 # VeilCrypt measurements
 
-Reference implementation veilcrypt 1.0.0 (Rust, release profile). Date: 2026-12-29. Harnesses:
+Reference implementation VeilCrypt v1.0.0, the official version 2 release (Rust, release profile). Date: 2026-12-29. Harnesses:
 `scripts/vcquality.py` (quality) and `scripts/cwtest.py` (recovery), both Pillow 11.3.0 /
 libjpeg-turbo / scikit-image, independent of the Rust codec. Comparisons use cryptwell 0.2.0
 rebuilt from its source on the same machine.
