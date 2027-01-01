@@ -15,16 +15,15 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
 }
 
 /// Create `path`; fail if it exists unless `force`. Private files get mode 0600.
+/// Forced replacement removes the old directory entry and then uses create_new, so a
+/// symlink can never redirect a write to its target.
 pub fn write_new(path: &Path, data: &[u8], private: bool, force: bool) -> Result<()> {
-    if force && path.exists() {
-        fs::write(path, data).map_err(|e| Error::new(ErrorKind::Io, format!("{}: {e}", path.display())))?;
-        #[cfg(unix)]
-        if private {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-                .map_err(|e| Error::new(ErrorKind::Io, format!("{}: {e}", path.display())))?;
+    if force {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::new(ErrorKind::Io, format!("{}: {e}", path.display()))),
         }
-        return Ok(());
     }
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
@@ -98,13 +97,20 @@ pub fn prompt_passphrase(confirm: bool) -> Result<Zeroizing<Vec<u8>>> {
     Ok(p)
 }
 
+pub const MAX_MESSAGE_BYTES: usize = crate::envelope::MAX_MSG_LEN as usize;
+
+/// Read a note with a hard one-byte-past-the-limit bound. This prevents a huge
+/// stdin stream or message file from being allocated and compressed before validation.
 pub fn read_message(path: Option<&Path>) -> Result<Vec<u8>> {
-    match path {
-        Some(p) => read_file(p),
-        None => {
-            let mut buf = Vec::new();
-            std::io::stdin().read_to_end(&mut buf).map_err(|e| Error::new(ErrorKind::Io, format!("stdin: {e}")))?;
-            Ok(buf)
-        }
+    let source: Box<dyn Read> = match path {
+        Some(p) => Box::new(File::open(p).map_err(|e| Error::new(ErrorKind::Io, format!("{}: {e}", p.display())))?),
+        None => Box::new(std::io::stdin()),
+    };
+    let mut buf = Vec::new();
+    source.take(MAX_MESSAGE_BYTES as u64 + 1).read_to_end(&mut buf)
+        .map_err(|e| Error::new(ErrorKind::Io, format!("message input: {e}")))?;
+    if buf.len() > MAX_MESSAGE_BYTES {
+        return Err(Error::new(ErrorKind::InvalidParameters, format!("message exceeds {MAX_MESSAGE_BYTES} bytes")));
     }
+    Ok(buf)
 }
