@@ -140,7 +140,7 @@ failure · 5 I/O · 6 internal.
     src/keys.rs         ML-KEM-768 key files and fingerprints
     src/prng.rs, rs.rs, util.rs  placement, error correction and utilities
     docs/               usage, security, measurements and carrier specification
-    docs/crytui-preview.html  static action-flow preview
+    docs/crytui-preview.gif   animated CryTUI screen preview
     fixtures/v2/        historical v2 test vectors (not for the current release)
     legacy-v2/          historical v2 specifications, tools and tests
 ## Graph interleaving and WhatsApp mode
@@ -156,8 +156,9 @@ For the best chance of preserving the carrier, send it as a document rather than
 `cry` is the short CLI name; `veilcrypt` remains available for compatibility. `crytui` opens the
 interactive terminal menu.
 
-See the [CryTUI action-flow preview](docs/crytui-preview.html) for the keygen, embed, extract and
-inspect screens.
+Animated preview of the keygen, embed, extract and inspect screens:
+
+![Animated CryTUI preview](docs/crytui-preview.gif)
 
 ## Known limits
 
