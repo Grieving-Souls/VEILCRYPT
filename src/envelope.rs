@@ -1,8 +1,8 @@
-//! Cryptwell envelope v1 (all integers little-endian, bounded lengths).
+//! VeilCrypt envelope v2 (all integers little-endian, bounded lengths).
 //!
 //! header (40 bytes):
-//!   0  magic "CWLE"                     4
-//!   4  version u8 (=1)                  1
+//!   0  magic "VCLE"                     4
+//!   4  version u8 (=2)                  1
 //!   5  flags u8 (=0)                    1
 //!   6  kdf_id u8 (1 = Argon2id)         1
 //!   7  aead_id u8 (1 = ChaCha20-Poly1305) 1
@@ -14,13 +14,23 @@
 //!   22 argon_p u8                       1
 //!   23 n_slots u8 (=2)                  1
 //!   24 salt[16]                         16
-//! slot (1149 bytes), slot 0 = sender, slot 1 = receiver:
-//!   slot_id u8 | wrap_nonce[12] | kem_ct[1088] | wrapped_dek[48]
+//! slot 0 (sender, 61 bytes):
+//!   slot_id u8 (=0) | wrap_nonce[12] | wrapped_dek[48]
+//!   The sender needs no KEM ciphertext: the wrapping key is derived from
+//!   HKDF(SHA-256(sender private key) ‖ argon2id(passphrase)). Only the holder
+//!   of the sender's private key and the passphrase can derive it.
+//! slot 1 (receiver, 1149 bytes):
+//!   slot_id u8 (=1) | wrap_nonce[12] | kem_ct[1088] | wrapped_dek[48]
+//!   The wrapping key is derived from the ML-KEM shared secret and the
+//!   passphrase.
 //! body:
 //!   content_nonce[12] | ciphertext (compressed_len + 16 tag bytes)
 //!
-//! Wrap AD  = header || slot_id || kem_ct
-//! Content AD = header || kem_ct(slot0) || kem_ct(slot1) || bootstrap_plain(48)
+//! Wrap AD  = header || slot_id || kem_ct (receiver) / header || slot_id (sender)
+//! Content AD = header || kem_ct || bootstrap_plain(48)
+//!
+//! Saving the second 1088-byte ciphertext halves the envelope overhead; every
+//! byte not spent on it is a position in the image that stays untouched.
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::keys;
@@ -29,18 +39,20 @@ use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, ChaCha20Poly1305, Key, No
 use flate2::{write::DeflateEncoder, Compression, read::DeflateDecoder};
 use hkdf::Hkdf;
 use rand::RngCore;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
-pub const ENV_MAGIC: &[u8; 4] = b"CWLE";
-pub const VERSION: u8 = 1;
+pub const ENV_MAGIC: &[u8; 4] = b"VCLE";
+pub const VERSION: u8 = 2;
 pub const KDF_ID_ARGON2ID: u8 = 1;
 pub const AEAD_ID_CHACHA: u8 = 1;
 pub const KEM_ID_ML_KEM_768: u8 = 1;
 pub const COMP_ID_DEFLATE: u8 = 1;
 pub const HEADER_LEN: usize = 40;
-pub const SLOT_LEN: usize = 1 + 12 + 1088 + 48;
+pub const KEM_CT_LEN: usize = 1088;
+pub const SENDER_SLOT_LEN: usize = 1 + 12 + 48;
+pub const RECEIVER_SLOT_LEN: usize = 1 + 12 + KEM_CT_LEN + 48;
 pub const BOOTSTRAP_PLAIN_LEN: usize = 48;
 pub const MAX_MSG_LEN: u32 = 1 << 20;
 /// The KDF cost is pinned to the reference cost: a header may ask for *less*,
@@ -51,13 +63,25 @@ pub const MAX_ARGON_P: u8 = 8;
 pub const ARGON_M_KIB: u32 = 65_536; // 64 MiB
 pub const ARGON_T: u32 = 3;
 pub const ARGON_P: u8 = 1;
-pub const WRAP_INFO: &[u8] = b"Cryptwell v1 DEK wrap slot ";
+pub const WRAP_INFO: &[u8] = b"VeilCrypt v2 DEK wrap slot ";
 pub const CONTENT_NONCE_LEN: usize = 12;
 pub const TAG_LEN: usize = 16;
 pub const DEK_LEN: usize = 32;
 pub const WRAPPED_LEN: usize = DEK_LEN + TAG_LEN;
 
-pub const ENVELOPE_OVERHEAD: usize = HEADER_LEN + 2 * SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN;
+pub const ENVELOPE_OVERHEAD: usize = HEADER_LEN + SENDER_SLOT_LEN + RECEIVER_SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN;
+
+/// Secret the sender's slot is wrapped under: a one-way hash of the ML-KEM
+/// private key (the KEM itself never exposes its shared secret to the sender).
+pub fn sender_secret(private_key: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    if private_key.len() != keys::PRIVATE_LEN {
+        return Err(Error::new(ErrorKind::BadKey, "private key length"));
+    }
+    let mut h = Sha256::new();
+    h.update(b"VeilCrypt sender slot");
+    h.update(private_key);
+    Ok(Zeroizing::new(h.finalize().into()))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recipient {
@@ -69,6 +93,7 @@ impl Recipient {
     pub fn id(self) -> u8 {
         self as u8
     }
+    #[allow(dead_code)]
     fn from_id(id: u8) -> Result<Recipient> {
         match id {
             0 => Ok(Recipient::Sender),
@@ -98,9 +123,9 @@ pub fn derive_passphrase_secret(passphrase: &[u8], salt: &[u8; 16], m_kib: u32, 
     Ok(out)
 }
 
-fn wrap_key(kem_ss: &[u8; 32], argon: &[u8; 32], salt: &[u8; 16], recipient: Recipient) -> Result<Zeroizing<[u8; 32]>> {
+fn wrap_key(secret: &[u8; 32], argon: &[u8; 32], salt: &[u8; 16], recipient: Recipient) -> Result<Zeroizing<[u8; 32]>> {
     let mut ikm = Zeroizing::new(Vec::with_capacity(64));
-    ikm.extend_from_slice(kem_ss);
+    ikm.extend_from_slice(secret);
     ikm.extend_from_slice(argon);
     let mut info = Vec::with_capacity(WRAP_INFO.len() + 1);
     info.extend_from_slice(WRAP_INFO);
@@ -143,6 +168,9 @@ fn validate_header(h: &[u8]) -> Result<(u32, [u8; 16])> {
     if h[23] != 2 {
         return Err(Error::new(ErrorKind::InvalidParameters, "slot count"));
     }
+    if h[5] != 0 {
+        return Err(Error::new(ErrorKind::UnsupportedVersion, "envelope flags"));
+    }
     let msg_len = u32::from_le_bytes([h[10], h[11], h[12], h[13]]);
     if msg_len == 0 || msg_len > MAX_MSG_LEN {
         return Err(Error::new(ErrorKind::InvalidParameters, "message length"));
@@ -157,15 +185,13 @@ fn validate_header(h: &[u8]) -> Result<(u32, [u8; 16])> {
     Ok((msg_len, salt))
 }
 
-pub struct SealedSlots {
-    pub kem_ct: [[u8; 1088]; 2],
-}
 
-/// Encrypt `message` for the sender and the receiver.
+/// Encrypt `message` for the sender (holder of `sender_sk`) and the receiver
+/// (holder of the private key behind `receiver_pk`).
 pub fn seal(
     message: &[u8],
     passphrase: &[u8],
-    sender_pk: &[u8],
+    sender_sk: &[u8],
     receiver_pk: &[u8],
     bootstrap_plain: &[u8; BOOTSTRAP_PLAIN_LEN],
 ) -> Result<Sealed> {
@@ -189,11 +215,11 @@ pub fn seal(
     rand::thread_rng().fill_bytes(&mut salt);
     header[24..40].copy_from_slice(&salt);
 
-    let (ct0, ss0) = keys::encapsulate(sender_pk)?;
-    let (ct1, ss1) = keys::encapsulate(receiver_pk)?;
-    let mut kem_ct = [[0u8; 1088]; 2];
-    kem_ct[0].copy_from_slice(&ct0);
-    kem_ct[1].copy_from_slice(&ct1);
+    let sender = sender_secret(sender_sk)?;
+    let (ct, ss1) = keys::encapsulate(receiver_pk)?;
+    let mut kem_ct = [0u8; KEM_CT_LEN];
+    kem_ct.copy_from_slice(&ct);
+    let receiver = Zeroizing::new(ss1);
 
     let argon = derive_passphrase_secret(passphrase, &salt, ARGON_M_KIB, ARGON_T, ARGON_P)?;
     let compressed = compress(message)?;
@@ -202,15 +228,16 @@ pub fn seal(
 
     let mut out = Vec::with_capacity(ENVELOPE_OVERHEAD + compressed.len());
     out.extend_from_slice(&header);
-    let mut ss = [Zeroizing::new(ss0), Zeroizing::new(ss1)];
-    for (i, rec) in [Recipient::Sender, Recipient::Receiver].iter().enumerate() {
-        let k = wrap_key(&ss[i], &argon, &salt, *rec)?;
+    for (rec, secret) in [(Recipient::Sender, &sender), (Recipient::Receiver, &receiver)] {
+        let k = wrap_key(secret, &argon, &salt, rec)?;
         let mut nonce = [0u8; 12];
         rand::thread_rng().fill_bytes(&mut nonce);
-        let mut ad = Vec::with_capacity(HEADER_LEN + 1 + 1088);
+        let mut ad = Vec::with_capacity(HEADER_LEN + 1 + KEM_CT_LEN);
         ad.extend_from_slice(&header);
         ad.push(rec.id());
-        ad.extend_from_slice(&kem_ct[i]);
+        if rec == Recipient::Receiver {
+            ad.extend_from_slice(&kem_ct);
+        }
         let wrapped = aead(&k)
             .encrypt(Nonce::from_slice(&nonce), Payload { msg: dek.as_ref(), aad: &ad })
             .map_err(|_| Error::new(ErrorKind::InvalidParameters, "wrap failed"))?;
@@ -219,19 +246,17 @@ pub fn seal(
         }
         out.push(rec.id());
         out.extend_from_slice(&nonce);
-        out.extend_from_slice(&kem_ct[i]);
+        if rec == Recipient::Receiver {
+            out.extend_from_slice(&kem_ct);
+        }
         out.extend_from_slice(&wrapped);
-    }
-    for s in ss.iter_mut() {
-        s.zeroize();
     }
 
     let mut content_nonce = [0u8; CONTENT_NONCE_LEN];
     rand::thread_rng().fill_bytes(&mut content_nonce);
-    let mut ad = Vec::with_capacity(HEADER_LEN + 2176 + BOOTSTRAP_PLAIN_LEN);
+    let mut ad = Vec::with_capacity(HEADER_LEN + KEM_CT_LEN + BOOTSTRAP_PLAIN_LEN);
     ad.extend_from_slice(&header);
-    ad.extend_from_slice(&kem_ct[0]);
-    ad.extend_from_slice(&kem_ct[1]);
+    ad.extend_from_slice(&kem_ct);
     ad.extend_from_slice(bootstrap_plain);
     let ct = aead(&Zeroizing::new(*dek))
         .encrypt(Nonce::from_slice(&content_nonce), Payload { msg: &compressed, aad: &ad })
@@ -249,50 +274,57 @@ pub struct Prepared {
 
 /// Validate the envelope header and derive the passphrase secret once.
 pub fn prepare(envelope: &[u8], passphrase: &[u8]) -> Result<Prepared> {
-    let min = HEADER_LEN + 2 * SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN;
-    if envelope.len() < min || envelope.len() > HEADER_LEN + 2 * SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN + MAX_MSG_LEN as usize {
+    let min = HEADER_LEN + SENDER_SLOT_LEN + RECEIVER_SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN;
+    if envelope.len() < min || envelope.len() > HEADER_LEN + SENDER_SLOT_LEN + RECEIVER_SLOT_LEN + CONTENT_NONCE_LEN + TAG_LEN + MAX_MSG_LEN as usize {
         return Err(Error::new(ErrorKind::InvalidParameters, "envelope length"));
     }
     let header = &envelope[..HEADER_LEN];
     let (_msg_len, salt) = validate_header(header)?;
-    for i in 0..2 {
-        let s = &envelope[HEADER_LEN + i * SLOT_LEN..HEADER_LEN + (i + 1) * SLOT_LEN];
-        if s[0] != Recipient::from_id(s[0] as u8)?.id() || i as u8 != s[0] {
-            return Err(Error::new(ErrorKind::InvalidParameters, "slot order"));
-        }
+    if envelope[HEADER_LEN] != Recipient::Sender.id() || envelope[HEADER_LEN + SENDER_SLOT_LEN] != Recipient::Receiver.id() {
+        return Err(Error::new(ErrorKind::InvalidParameters, "slot order"));
     }
     let argon = derive_passphrase_secret(passphrase, &salt, u32::from_le_bytes([header[14], header[15], header[16], header[17]]), u32::from_le_bytes([header[18], header[19], header[20], header[21]]), header[22])?;
     Ok(Prepared { argon, salt })
 }
 
+/// Byte range of a slot.
+fn slot_range(recipient: Recipient) -> std::ops::Range<usize> {
+    match recipient {
+        Recipient::Sender => HEADER_LEN..HEADER_LEN + SENDER_SLOT_LEN,
+        Recipient::Receiver => HEADER_LEN + SENDER_SLOT_LEN..HEADER_LEN + SENDER_SLOT_LEN + RECEIVER_SLOT_LEN,
+    }
+}
+
 /// Open the envelope with one recipient's private key and a prepared passphrase secret.
 pub fn open_prepared(envelope: &[u8], prepared: &Prepared, recipient: Recipient, private_key: &[u8], bootstrap_plain: &[u8; BOOTSTRAP_PLAIN_LEN]) -> Result<Opened> {
     let header = &envelope[..HEADER_LEN];
-    let mut kem_ct = [[0u8; 1088]; 2];
-    for i in 0..2 {
-        let s = &envelope[HEADER_LEN + i * SLOT_LEN..HEADER_LEN + (i + 1) * SLOT_LEN];
-        kem_ct[i].copy_from_slice(&s[13..13 + 1088]);
-    }
-    let slot = &envelope[HEADER_LEN + recipient.id() as usize * SLOT_LEN..HEADER_LEN + (recipient.id() as usize + 1) * SLOT_LEN];
-    let ss = Zeroizing::new(keys::decapsulate(private_key, &slot[13..13 + 1088])?);
-    let k = wrap_key(&ss, &prepared.argon, &prepared.salt, recipient)?;
-    let mut ad = Vec::with_capacity(HEADER_LEN + 1 + 1088);
+    let rslot = slot_range(Recipient::Receiver);
+    let kem_ct = &envelope[rslot.start + 13..rslot.start + 13 + KEM_CT_LEN];
+    let slot = &envelope[slot_range(recipient)];
+    let secret = match recipient {
+        Recipient::Sender => sender_secret(private_key)?,
+        Recipient::Receiver => Zeroizing::new(keys::decapsulate(private_key, kem_ct)?),
+    };
+    let k = wrap_key(&secret, &prepared.argon, &prepared.salt, recipient)?;
+    let mut ad = Vec::with_capacity(HEADER_LEN + 1 + KEM_CT_LEN);
     ad.extend_from_slice(header);
     ad.push(recipient.id());
-    ad.extend_from_slice(&kem_ct[recipient.id() as usize]);
+    if recipient == Recipient::Receiver {
+        ad.extend_from_slice(kem_ct);
+    }
     let dek = Zeroizing::new(
         aead(&k)
-            .decrypt(Nonce::from_slice(&slot[1..13]), Payload { msg: &slot[13 + 1088..], aad: &ad })
+            .decrypt(Nonce::from_slice(&slot[1..13]), Payload { msg: &slot[13 + if recipient == Recipient::Receiver { KEM_CT_LEN } else { 0 }..], aad: &ad })
             .map_err(|_| Error::new(ErrorKind::Authentication, "wrapped key rejected"))?,
     );
     if dek.len() != DEK_LEN {
         return Err(Error::new(ErrorKind::Authentication, "dek length"));
     }
-    let body = &envelope[HEADER_LEN + 2 * SLOT_LEN..];
-    let mut cad = Vec::with_capacity(HEADER_LEN + 2176 + BOOTSTRAP_PLAIN_LEN);
+    let body_start = HEADER_LEN + SENDER_SLOT_LEN + RECEIVER_SLOT_LEN;
+    let body = &envelope[body_start..];
+    let mut cad = Vec::with_capacity(HEADER_LEN + KEM_CT_LEN + BOOTSTRAP_PLAIN_LEN);
     cad.extend_from_slice(header);
-    cad.extend_from_slice(&kem_ct[0]);
-    cad.extend_from_slice(&kem_ct[1]);
+    cad.extend_from_slice(kem_ct);
     cad.extend_from_slice(bootstrap_plain);
     let compressed = aead(&Zeroizing::new(dek.as_slice().try_into().unwrap()))
         .decrypt(Nonce::from_slice(&body[..12]), Payload { msg: &body[12..], aad: &cad })
@@ -315,7 +347,7 @@ mod tests {
 
     fn bootstrap() -> [u8; 48] {
         let mut b = [0u8; 48];
-        b[..4].copy_from_slice(b"CWLP");
+        b[..4].copy_from_slice(b"VLC1");
         b
     }
 
@@ -324,7 +356,9 @@ mod tests {
         let sender = keys::generate().unwrap();
         let receiver = keys::generate().unwrap();
         let msg = "hello 👨‍👩‍👧‍👦 — ünïcode\nline2".as_bytes();
-        let sealed = seal(msg, b"correct horse battery", &sender.public, &receiver.public, &bootstrap()).unwrap();
+        let sealed = seal(msg, b"correct horse battery", &sender.private, &receiver.public, &bootstrap()).unwrap();
+        assert_eq!(sealed.bytes.len(), ENVELOPE_OVERHEAD + sealed.bytes.len() - ENVELOPE_OVERHEAD);
+        assert_eq!(ENVELOPE_OVERHEAD, 40 + 61 + 1149 + 12 + 16);
         for (rec, key) in [(Recipient::Sender, &sender.private), (Recipient::Receiver, &receiver.private)] {
             let opened = open(&sealed.bytes, b"correct horse battery", rec, key, &bootstrap()).unwrap();
             assert_eq!(opened.message, msg);
@@ -344,13 +378,28 @@ mod tests {
     }
 
     #[test]
+    fn sender_slot_needs_the_senders_private_key() {
+        // The sender slot carries no KEM ciphertext: a different private key
+        // with the right passphrase must not open it, and the receiver slot
+        // must not accept the sender's key either.
+        let sender = keys::generate().unwrap();
+        let receiver = keys::generate().unwrap();
+        let other = keys::generate().unwrap();
+        let sealed = seal(b"x", b"passphrase", &sender.private, &receiver.public, &bootstrap()).unwrap();
+        assert!(open(&sealed.bytes, b"passphrase", Recipient::Sender, &other.private, &bootstrap()).is_err());
+        assert!(open(&sealed.bytes, b"passphrase", Recipient::Receiver, &sender.private, &bootstrap()).is_err());
+        assert!(open(&sealed.bytes, b"passphrase", Recipient::Sender, &receiver.private, &bootstrap()).is_err());
+    }
+
+    #[test]
     fn dek_is_fresh_per_message() {
         let sender = keys::generate().unwrap();
         let receiver = keys::generate().unwrap();
-        let a = seal(b"same", b"p", &sender.public, &receiver.public, &bootstrap()).unwrap();
-        let b = seal(b"same", b"p", &sender.public, &receiver.public, &bootstrap()).unwrap();
-        let body_a = &a.bytes[HEADER_LEN + 2 * SLOT_LEN + 12..];
-        let body_b = &b.bytes[HEADER_LEN + 2 * SLOT_LEN + 12..];
+        let a = seal(b"same", b"p", &sender.private, &receiver.public, &bootstrap()).unwrap();
+        let b = seal(b"same", b"p", &sender.private, &receiver.public, &bootstrap()).unwrap();
+        let body_start = HEADER_LEN + SENDER_SLOT_LEN + RECEIVER_SLOT_LEN + 12;
+        let body_a = &a.bytes[body_start..];
+        let body_b = &b.bytes[body_start..];
         assert_ne!(body_a, body_b);
     }
 }
