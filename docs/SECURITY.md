@@ -1,5 +1,7 @@
 # Security policy and threat model
 
+This policy describes official VeilCrypt version 2 (release v1.0.0), using carrier format v3.
+
 ## What VeilCrypt guarantees
 
 1. **Confidentiality with two factors.** Reading a note requires one of the two ML-KEM-768
