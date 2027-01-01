@@ -9,11 +9,11 @@ The carrier is a normal JPEG or PNG. Recovery after recompression, resizing, cro
 and filters is **measured**, not promised (see [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md)),
 and every carrier is verified by reading it back before it is written.
 
-## What is new in 1.0.0 (format v3)
+## Official Version 2 (release v1.0.0; format v3)
 
 Version 0.2.0 (Cryptwell) was robust but easy to spot: it modified every 8x8 block of the image,
-shifted white paper to grey and added a visible crosshatch grain to skies and walls. Version 1.0.0
-is a redesign of the signal layer around **perceptual gating**:
+shifted white paper to grey and added a visible crosshatch grain to skies and walls. Official VeilCrypt
+version 2, released as v1.0.0, redesigns the signal layer around **perceptual gating**:
 
 * **Chips only where the image hides them.** A block carries data only when its own texture
   (the energy of the AC coefficients the chips never touch) is at least a fixed gate. The
