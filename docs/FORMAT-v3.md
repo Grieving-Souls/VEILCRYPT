@@ -1,5 +1,7 @@
 # VeilCrypt format v3
 
+This is the carrier format used by official VeilCrypt version 2 (release v1.0.0).
+
 All integers little-endian. "Block" means an 8x8 block of the luma plane at the canonical grid
 (`blocks_w x blocks_h` full blocks of the source image). The DCT is orthonormal (JPEG
 normalization with the 8x8 basis scaled so that a constant block of value v has DC = 8v).
