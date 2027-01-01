@@ -34,6 +34,14 @@ redesigns the signal layer around **perceptual gating**:
   quality 97. The CLI defaults to PNG to avoid an additional lossy encode. The input may be JPEG,
   PNG or WebP.
 
+## Version comparison
+
+Release 1.0.0 replaces the visible, every-block signal used by Cryptwell 0.2.0 with texture-gated
+embedding in the default `invisible` profile. On photo113, measured RGB PSNR rises from 30.7 dB to
+40.3 dB, while the fixed envelope overhead drops from 2,366 bytes to 1,278 bytes. Carrier files
+from 0.2.0 are not readable by 1.0.0. See the [detailed comparison](docs/version-comparison.md)
+and [measurement notes](docs/MEASUREMENTS.md).
+
 ## Security design
 
 | layer | primitive |
@@ -58,7 +66,7 @@ analysis even though it is not visible; VeilCrypt does not claim otherwise.
 
 ## Usage
 
-See the detailed [usage guide](docs/USAGE.md) for step-by-step instructions for `cry` and
+See the detailed [usage guide](docs/usage.md) for step-by-step instructions for `cry` and
 `crytui`, including key creation hints, profiles, passphrase input and scripting.
 
     # 1. Both parties create a key pair (private file mode 0600, *.pub is shared)
