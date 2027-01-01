@@ -1,0 +1,542 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CRY TUI — Encrypted Image Messaging</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#4ADE80',
+        'on-success': '#052E16',
+        'success-container': '#14532D',
+        'on-success-container': '#DCFCE7',
+        'dark-primary': '#F8ACFF',
+        'dark-on-primary': '#570067',
+        'dark-primary-container': '#E879F9',
+        'dark-on-primary-container': '#68007B',
+        'dark-secondary': '#EEB3F1',
+        'dark-on-secondary': '#4A1E51',
+        'dark-secondary-container': '#63356A',
+        'dark-on-secondary-container': '#DBA2DF',
+        'dark-tertiary': '#BBD233',
+        'dark-on-tertiary': '#2D3400',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#141316',
+        'dark-on-background': '#E6E1E5',
+        'dark-surface': '#141316',
+        'dark-surface-dim': '#0F0E11',
+        'dark-surface-bright': '#3A383C',
+        'dark-surface-container-lowest': '#0F0E11',
+        'dark-surface-container-low': '#1C1B1E',
+        'dark-surface-container': '#201F22',
+        'dark-surface-container-high': '#2B292D',
+        'dark-surface-container-highest': '#363437',
+        'dark-on-surface': '#E6E1E5',
+        'dark-on-surface-variant': '#D4C1D2',
+        'dark-outline': '#9D8B9B',
+        'dark-outline-variant': '#504250',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '6px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '24px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Space Mono"', 'sans-serif'],
+        'title': ['"Space Mono"', 'sans-serif'],
+        'body': ['"Roboto Mono"', 'sans-serif'],
+        'label': ['"Roboto Mono"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0.25px', fontWeight: '700' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.5px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-dark-surface-dim text-dark-on-surface font-body">
+
+  <div class="min-h-[1024px] w-full flex flex-col items-center justify-center p-page-margin gap-gutter-md" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Terminal Window Shell -->
+    <main class="w-full max-w-[880px] bg-dark-surface border border-dark-outline-variant rounded-lg overflow-hidden flex flex-col">
+
+      <!-- Terminal Window Chrome -->
+      <div class="bg-dark-surface-container-low border-b border-dark-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="w-2.5 h-2.5 rounded-full bg-dark-outline-variant inline-block" aria-hidden="true"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-dark-outline-variant inline-block" aria-hidden="true"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-dark-primary-container inline-block" aria-hidden="true"></span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-on-surface-variant ml-gutter-xs">crytui — src/bin/crytui.rs</span>
+        </div>
+        <div class="flex items-center gap-gutter-sm">
+          <span id="context-badge" data-design-text-token="label-sm" class="font-label text-label-sm text-dark-primary">[MENU]</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">UTF-8</span>
+        </div>
+      </div>
+
+      <!-- TUI Inner Canvas -->
+      <div class="p-gutter-lg flex flex-col gap-gutter-lg">
+
+        <!-- Stable Product Header -->
+        <header class="flex flex-wrap items-center justify-between gap-gutter-md border-b border-dark-outline-variant pb-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-baseline gap-gutter-md">
+              <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-primary">CRY</h1>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Encrypted image messaging</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-gutter-md">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline tabular-nums">v1.0.0</span>
+          </div>
+        </header>
+
+        <!-- VIEW 0: MAIN MENU -->
+        <section id="view-menu" class="flex flex-col gap-gutter-lg" aria-label="Main menu">
+
+          <div class="flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between gap-gutter-md">
+              <h2 data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-primary">MENU</h2>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">Use keys [1-5 / q] or click an action</span>
+            </div>
+
+            <!-- 2x2 Action Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md items-stretch">
+
+              <!-- Menu Item 1 (Selected by default) -->
+              <button type="button" data-menu-index="1" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" onclick="openAction(1)" class="menu-card h-full text-left bg-dark-surface-container-high border border-dark-primary rounded-md p-gutter-md flex items-center justify-between gap-gutter-md transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="label-lg" class="menu-indicator font-headline text-label-lg text-dark-primary shrink-0">▸ [1]</span>
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">Generate key pair</span>
+                </div>
+                <span data-design-text-token="label-sm" class="menu-badge font-label text-label-sm text-dark-primary shrink-0">[selected]</span>
+              </button>
+
+              <!-- Menu Item 3 (Top-right per wireframe) -->
+              <button type="button" data-menu-index="3" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" onclick="openAction(3)" class="menu-card h-full text-left bg-dark-surface-container-low border border-dark-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md hover:bg-dark-surface-container hover:border-dark-outline transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="label-lg" class="menu-indicator font-headline text-label-lg text-dark-outline shrink-0">  [3]</span>
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">Extract message</span>
+                </div>
+                <span data-design-text-token="label-sm" class="menu-badge font-label text-label-sm text-dark-primary shrink-0 hidden">[selected]</span>
+              </button>
+
+              <!-- Menu Item 2 (Bottom-left per wireframe) -->
+              <button type="button" data-menu-index="2" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" onclick="openAction(2)" class="menu-card h-full text-left bg-dark-surface-container-low border border-dark-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md hover:bg-dark-surface-container hover:border-dark-outline transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="label-lg" class="menu-indicator font-headline text-label-lg text-dark-outline shrink-0">  [2]</span>
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">Encrypt and embed</span>
+                </div>
+                <span data-design-text-token="label-sm" class="menu-badge font-label text-label-sm text-dark-primary shrink-0 hidden">[selected]</span>
+              </button>
+
+              <!-- Menu Item 4 (Bottom-right per wireframe) -->
+              <button type="button" data-menu-index="4" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" onclick="openAction(4)" class="menu-card h-full text-left bg-dark-surface-container-low border border-dark-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-md hover:bg-dark-surface-container hover:border-dark-outline transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="label-lg" class="menu-indicator font-headline text-label-lg text-dark-outline shrink-0">  [4]</span>
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">Inspect carrier</span>
+                </div>
+                <span data-design-text-token="label-sm" class="menu-badge font-label text-label-sm text-dark-primary shrink-0 hidden">[selected]</span>
+              </button>
+
+            </div>
+          </div>
+
+          <!-- Command Prompt Row -->
+          <form onsubmit="handleMenuCommand(event)" class="flex flex-col gap-gutter-sm">
+            <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-primary">Choose an action: [1-5 / q]</span>
+              <div class="flex items-center gap-gutter-sm bg-dark-surface-container-high border border-dark-primary rounded-sm px-gutter-md py-gutter-sm">
+                <span class="font-headline text-label-lg text-dark-primary" aria-hidden="true">▸</span>
+                <input id="menu-command-input" type="text" maxlength="4" placeholder="1" autocomplete="off" class="w-full bg-transparent border-0 p-0 text-dark-on-surface placeholder-dark-outline font-body text-body-md focus:ring-0">
+                <button type="submit" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="px-gutter-sm py-gutter-xs rounded-sm bg-dark-surface-container border border-dark-outline-variant text-dark-on-surface font-label text-label-sm hover:border-dark-primary hover:text-dark-primary transition-colors duration-state-change shrink-0">
+                  <span data-design-text-token="label-sm">Enter</span>
+                </button>
+              </div>
+            </label>
+
+            <!-- Menu Status / Error Output (hidden until triggered) -->
+            <div id="menu-status-area" hidden role="alert" data-component-id="alert-error" data-component-type="alert" data-component-variant="error" class="flex items-center justify-between gap-gutter-md bg-dark-error-container border border-dark-error rounded-md px-gutter-md py-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span id="menu-status-prefix" class="font-headline text-label-lg text-dark-error">[ERROR]</span>
+                <span id="menu-status-text" data-design-text-token="body-md" class="font-body text-body-md text-dark-on-error-container">Invalid selection.</span>
+              </div>
+              <button type="button" onclick="clearMenuStatus()" class="font-label text-label-sm text-dark-on-error-container underline hover:text-dark-error shrink-0">
+                <span data-design-text-token="label-sm">Press Enter to return to the menu...</span>
+              </button>
+            </div>
+          </form>
+
+          <!-- Menu Footer -->
+          <footer class="border-t border-dark-outline-variant pt-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Keys stay private. Share only the .pub key.</p>
+            <button type="button" onclick="simulateExit()" class="font-label text-label-sm text-dark-outline hover:text-dark-primary transition-colors duration-state-change">
+              <span data-design-text-token="label-sm">[5 / q] Exit CRY TUI</span>
+            </button>
+          </footer>
+        </section>
+
+        <!-- VIEW 1: GENERATE KEY PAIR -->
+        <section id="view-action-1" hidden class="flex flex-col gap-gutter-lg" aria-label="Generate a key pair">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-primary">Generate a key pair</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">Action 1 of 4</span>
+          </div>
+
+          <form onsubmit="runKeygen(event)" class="flex flex-col gap-gutter-md">
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-primary">▸ Private key file path:</span>
+              <input id="keygen-path" type="text" value="./keys/alice_ed25519" placeholder="./keys/identity" class="w-full bg-dark-surface-container-high text-dark-on-surface placeholder-dark-outline border border-dark-primary rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:outline-none focus:ring-1 focus:ring-dark-primary">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">The matching public key will be saved with a .pub suffix.</span>
+            </label>
+
+            <div class="flex items-center gap-gutter-md">
+              <button type="submit" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-dark-primary-container text-dark-on-primary-container font-headline text-label-lg hover:bg-dark-primary transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <span data-design-text-token="label-lg">▸ Generate key pair</span>
+              </button>
+            </div>
+          </form>
+
+          <!-- Distinct CLI Output Area -->
+          <div id="keygen-output" class="bg-dark-surface-container-lowest border border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">CLI OUTPUT</span>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Ready: cry keygen --out ./keys/alice_ed25519</p>
+          </div>
+        </section>
+
+        <!-- VIEW 2: ENCRYPT AND EMBED -->
+        <section id="view-action-2" hidden class="flex flex-col gap-gutter-lg" aria-label="Encrypt and embed a message">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-primary">Encrypt and embed a message</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">Action 2 of 4</span>
+          </div>
+
+          <form onsubmit="runEmbed(event)" class="flex flex-col gap-gutter-md">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-primary">▸ Source image:</span>
+                <input id="embed-src" type="text" value="./assets/mountain_carrier_2026_raw.png" class="w-full bg-dark-surface-container-high text-dark-on-surface border border-dark-primary rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:outline-none focus:ring-1 focus:ring-dark-primary">
+              </label>
+
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-on-surface-variant">Output image:</span>
+                <input id="embed-out" type="text" value="./out/mountain_carrier_encrypted.png" class="w-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:border-dark-primary focus:outline-none focus:ring-1 focus:ring-dark-primary">
+              </label>
+
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-on-surface-variant">Sender private key:</span>
+                <input id="embed-sender" type="text" value="./keys/alice_ed25519" class="w-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:border-dark-primary focus:outline-none focus:ring-1 focus:ring-dark-primary">
+              </label>
+
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-on-surface-variant">Receiver public key (.pub):</span>
+                <input id="embed-receiver" type="text" value="./keys/bob_ed25519.pub" class="w-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:border-dark-primary focus:outline-none focus:ring-1 focus:ring-dark-primary">
+              </label>
+
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-on-surface-variant">Message text file (UTF-8):</span>
+                <input id="embed-msg" type="text" value="./messages/briefing_notes.txt" class="w-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:border-dark-primary focus:outline-none focus:ring-1 focus:ring-dark-primary">
+              </label>
+
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-on-surface-variant">Profile [invisible / strong] (default: invisible):</span>
+                <input id="embed-profile" type="text" value="invisible" placeholder="invisible" class="w-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:border-dark-primary focus:outline-none focus:ring-1 focus:ring-dark-primary">
+              </label>
+            </div>
+
+            <div class="flex items-center gap-gutter-md">
+              <button type="submit" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-dark-primary-container text-dark-on-primary-container font-headline text-label-lg hover:bg-dark-primary transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <span data-design-text-token="label-lg">▸ Encrypt and embed</span>
+              </button>
+            </div>
+          </form>
+
+          <div id="embed-output" class="bg-dark-surface-container-lowest border border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">CLI OUTPUT</span>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Ready. Only exact profile &#34;strong&#34; enables strong embedding; blank or other values use invisible.</p>
+          </div>
+        </section>
+
+        <!-- VIEW 3: EXTRACT MESSAGE -->
+        <section id="view-action-3" hidden class="flex flex-col gap-gutter-lg" aria-label="Extract a message">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-primary">Extract a message</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">Action 3 of 4</span>
+          </div>
+
+          <form onsubmit="runExtract(event)" class="flex flex-col gap-gutter-md">
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-primary">▸ Carrier image:</span>
+              <input id="extract-carrier" type="text" value="./out/mountain_carrier_encrypted.png" class="w-full bg-dark-surface-container-high text-dark-on-surface border border-dark-primary rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:outline-none focus:ring-1 focus:ring-dark-primary">
+            </label>
+
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-on-surface-variant">Your private key:</span>
+              <input id="extract-key" type="text" value="./keys/bob_ed25519" class="w-full bg-dark-surface-container text-dark-on-surface border border-dark-outline-variant rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:border-dark-primary focus:outline-none focus:ring-1 focus:ring-dark-primary">
+            </label>
+
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-on-surface-variant">Output text file (blank prints to terminal):</span>
+              <input id="extract-out" type="text" value placeholder="(blank prints recovered UTF-8 text below)" class="w-full bg-dark-surface-container text-dark-on-surface placeholder-dark-outline border border-dark-outline-variant rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:border-dark-primary focus:outline-none focus:ring-1 focus:ring-dark-primary">
+            </label>
+
+            <div class="flex items-center gap-gutter-md">
+              <button type="submit" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-dark-primary-container text-dark-on-primary-container font-headline text-label-lg hover:bg-dark-primary transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <span data-design-text-token="label-lg">▸ Extract message</span>
+              </button>
+            </div>
+          </form>
+
+          <div id="extract-output" class="bg-dark-surface-container-lowest border border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">CLI OUTPUT</span>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Ready to extract payload from ./out/mountain_carrier_encrypted.png.</p>
+          </div>
+        </section>
+
+        <!-- VIEW 4: INSPECT CARRIER -->
+        <section id="view-action-4" hidden class="flex flex-col gap-gutter-lg" aria-label="Inspect an image">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-dark-primary">Inspect an image</h2>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">Action 4 of 4</span>
+          </div>
+
+          <form onsubmit="runInspect(event)" class="flex flex-col gap-gutter-md">
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-dark-primary">▸ Image:</span>
+              <input id="inspect-path" type="text" value="./assets/mountain_carrier_2026_raw.png" class="w-full bg-dark-surface-container-high text-dark-on-surface border border-dark-primary rounded-sm px-gutter-md py-gutter-sm font-body text-body-md focus:outline-none focus:ring-1 focus:ring-dark-primary">
+            </label>
+
+            <div class="flex items-center gap-gutter-md">
+              <button type="submit" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-sm bg-dark-primary-container text-dark-on-primary-container font-headline text-label-lg hover:bg-dark-primary transition-colors duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary">
+                <span data-design-text-token="label-lg">▸ Inspect carrier</span>
+              </button>
+            </div>
+          </form>
+
+          <div id="inspect-output" class="bg-dark-surface-container-lowest border border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">CLI OUTPUT</span>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Ready to inspect carrier dimensions and payload capacity.</p>
+          </div>
+        </section>
+
+        <!-- Action Screen Return Bar (hidden on main menu) -->
+        <footer id="action-return-bar" hidden class="border-t border-dark-outline-variant pt-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">Press <span class="text-dark-primary font-headline">Esc</span> or use button to return to menu.</p>
+          <button type="button" onclick="returnToMenu()" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-sm bg-dark-surface-container-high text-dark-on-surface border border-dark-outline-variant font-headline text-label-lg hover:border-dark-primary hover:text-dark-primary transition-colors duration-state-change">
+            <span data-design-text-token="label-lg">Enter to return</span>
+          </button>
+        </footer>
+
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const viewMenu = document.getElementById('view-menu');
+    const actionReturnBar = document.getElementById('action-return-bar');
+    const contextBadge = document.getElementById('context-badge');
+    const menuStatusArea = document.getElementById('menu-status-area');
+    const menuStatusPrefix = document.getElementById('menu-status-prefix');
+    const menuStatusText = document.getElementById('menu-status-text');
+    const menuInput = document.getElementById('menu-command-input');
+
+    const actionLabels = {
+      1: '[1 · KEYGEN]',
+      2: '[2 · EMBED]',
+      3: '[3 · EXTRACT]',
+      4: '[4 · INSPECT]'
+    };
+
+    function openAction(num) {
+      clearMenuStatus();
+      viewMenu.hidden = true;
+      for (let i = 1; i <= 4; i++) {
+        document.getElementById('view-action-' + i).hidden = (i !== num);
+      }
+      actionReturnBar.hidden = false;
+      contextBadge.textContent = actionLabels[num] || '[ACTION]';
+    }
+
+    function returnToMenu() {
+      for (let i = 1; i <= 4; i++) {
+        document.getElementById('view-action-' + i).hidden = true;
+      }
+      actionReturnBar.hidden = true;
+      viewMenu.hidden = false;
+      contextBadge.textContent = '[MENU]';
+      menuInput.value = '';
+      menuInput.focus();
+    }
+
+    function clearMenuStatus() {
+      menuStatusArea.hidden = true;
+    }
+
+    function showMenuStatus(prefix, text, isError) {
+      menuStatusPrefix.textContent = prefix;
+      menuStatusText.textContent = text;
+      menuStatusArea.className = isError
+        ? 'flex items-center justify-between gap-gutter-md bg-dark-error-container border border-dark-error rounded-md px-gutter-md py-gutter-sm'
+        : 'flex items-center justify-between gap-gutter-md bg-dark-surface-container border border-dark-primary rounded-md px-gutter-md py-gutter-sm';
+      menuStatusPrefix.className = isError
+        ? 'font-headline text-label-lg text-dark-error'
+        : 'font-headline text-label-lg text-dark-primary';
+      menuStatusText.className = isError
+        ? 'font-body text-body-md text-dark-on-error-container'
+        : 'font-body text-body-md text-dark-on-surface';
+      menuStatusArea.hidden = false;
+    }
+
+    function simulateExit() {
+      showMenuStatus('[EXIT]', 'Session closed cleanly (exit code 0).', false);
+    }
+
+    function handleMenuCommand(e) {
+      e.preventDefault();
+      const val = (menuInput.value || '').trim();
+      if (['1', '2', '3', '4'].includes(val)) {
+        openAction(Number(val));
+      } else if (val === '5' || val.toLowerCase() === 'q') {
+        simulateExit();
+      } else {
+        showMenuStatus('[ERROR]', 'Invalid selection.', true);
+      }
+    }
+
+    function setCliOutput(elId, status, lines) {
+      const box = document.getElementById(elId);
+      const isErr = status === 'error';
+      const isOk = status === 'ok';
+      box.className = isErr
+        ? 'bg-dark-error-container border border-dark-error rounded-md p-gutter-md flex flex-col gap-gutter-xs'
+        : isOk
+          ? 'bg-success-container border border-success rounded-md p-gutter-md flex flex-col gap-gutter-xs'
+          : 'bg-dark-surface-container-lowest border border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs';
+      const badgeColor = isErr ? 'text-dark-error' : isOk ? 'text-success' : 'text-dark-outline';
+      const textColor = isErr ? 'text-dark-on-error-container' : isOk ? 'text-on-success-container' : 'text-dark-on-surface';
+      const prefix = isErr ? '[ERROR]' : isOk ? '[OK]' : '[INFO]';
+      box.innerHTML = `<span class="font-label text-label-sm ${badgeColor}">${prefix} CLI OUTPUT</span>` +
+        lines.map(l => `<p class="font-body text-body-sm ${textColor} break-all">${l}</p>`).join('');
+    }
+
+    function runKeygen(e) {
+      e.preventDefault();
+      const path = document.getElementById('keygen-path').value.trim();
+      if (!path) {
+        setCliOutput('keygen-output', 'error', ['Private key file path is required.']);
+        return;
+      }
+      setCliOutput('keygen-output', 'ok', [
+        `$ cry keygen --out ${path}`,
+        `Private key written: ${path}`,
+        `Public key written:  ${path}.pub`
+      ]);
+    }
+
+    function runEmbed(e) {
+      e.preventDefault();
+      const src = document.getElementById('embed-src').value.trim();
+      const out = document.getElementById('embed-out').value.trim();
+      const prof = document.getElementById('embed-profile').value.trim();
+      if (!src || !out) {
+        setCliOutput('embed-output', 'error', ['Source image and output image paths are required.']);
+        return;
+      }
+      const modeFlag = prof === 'strong' ? ' --profile strong' : '';
+      setCliOutput('embed-output', 'ok', [
+        `$ cry embed --in ${src} --out ${out}${modeFlag}`,
+        `Encrypted payload embedded (${prof === 'strong' ? 'strong' : 'invisible'} profile).`
+      ]);
+    }
+
+    function runExtract(e) {
+      e.preventDefault();
+      const carrier = document.getElementById('extract-carrier').value.trim();
+      const out = document.getElementById('extract-out').value.trim();
+      if (!carrier) {
+        setCliOutput('extract-output', 'error', ['Carrier image path is required.']);
+        return;
+      }
+      if (out) {
+        setCliOutput('extract-output', 'ok', [
+          `$ cry extract --in ${carrier} --out ${out}`,
+          `Recovered UTF-8 message saved to ${out}.`
+        ]);
+      } else {
+        setCliOutput('extract-output', 'ok', [
+          `$ cry extract --in ${carrier}`,
+          'Meet at pier 4 at 18:30 UTC. Bring the hardware token.'
+        ]);
+      }
+    }
+
+    function runInspect(e) {
+      e.preventDefault();
+      const img = document.getElementById('inspect-path').value.trim();
+      if (!img) {
+        setCliOutput('inspect-output', 'error', ['Image path is required.']);
+        return;
+      }
+      setCliOutput('inspect-output', 'ok', [
+        `$ cry inspect ${img}`,
+        'Format: PNG (24-bit RGB) · Dimensions: 1920x1080 · Est. capacity: 48.2 KB'
+      ]);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && viewMenu.hidden) {
+        returnToMenu();
+      }
+    });
+  </script>
+
+
+</body></html>
