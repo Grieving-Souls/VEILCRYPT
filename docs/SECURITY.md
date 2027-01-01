@@ -1,6 +1,6 @@
 # Security policy and threat model
 
-This policy describes official VeilCrypt version 2 (release v1.0.0), using carrier format v3.
+This policy describes VeilCrypt v1.0.0.
 
 ## What VeilCrypt guarantees
 
