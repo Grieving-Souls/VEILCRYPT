@@ -7,7 +7,7 @@ use std::io;
 pub enum ErrorKind {
     /// Input is not a decodable JPEG or has unsupported dimensions.
     MalformedImage,
-    /// No Cryptwell bootstrap could be recovered from the image.
+    /// No VeilCrypt bootstrap could be recovered from the image.
     BootstrapMissing,
     /// Bootstrap or frame was found but could not be corrected / CRC mismatch.
     UncorrectableSignal,
