@@ -1,110 +1,85 @@
-# Cryptwell recovery measurements
+# VeilCrypt measurements
 
-Reference implementation cryptwell 0.2.0 (Rust, release profile) versus the reviewed 0.1.0, same machine, same harness. Date: 2026-12-29.
+Reference implementation veilcrypt 1.0.0 (Rust, release profile). Date: 2026-12-29. Harnesses:
+`scripts/vcquality.py` (quality) and `scripts/cwtest.py` (recovery), both Pillow 11.3.0 /
+libjpeg-turbo / scikit-image, independent of the Rust codec. Comparisons use cryptwell 0.2.0
+rebuilt from its source on the same machine.
 
-## Method
+## Quality (the goal of 1.0.0)
 
-* Fixture: 259-byte UTF-8 note (English, Japanese, Russian, emoji); 133 bytes after DEFLATE; frame 2 507 bytes.
-* Corpus: seven 1024x1024 carriers written by libjpeg-turbo at quality 92 — photo (sky, hills, sun), saturated sky with cloud, document (black text on white), flat gray, white noise, night scene, UI screenshot. The 0.1.0 corpus only used synthetic photo-like images.
-* Transformations are applied by **Pillow 11.3.0 / libjpeg-turbo** (`scripts/cwtest.py`), independent of the Rust codec: recompression at ten qualities and four encoder variants, PNG and WebP transcoding, five resizes, five crops, rotation, flip, padding, blur, unsharp mask, brightness, contrast and noise — 45 transformations x 7 images x 2 profiles = 630 cases.
-* Recovery means the exact SHA-256 of the note was returned through the real CLI by the receiver's key after AEAD verification. Every non-recovery was a clean failure (exit 2 or 3), never partial plaintext.
-* `extract` runs single-job; timings are wall-clock on a 2-core sandbox. The geometric search has a 60 s budget per image.
+Eight real photographs (Lorem Picsum, 1024x1024, re-encoded once at quality 95), 64-byte note,
+profile `invisible`, default settings (`Δ_base` 48, gate 1 500). PSNR/SSIM are computed on the
+BT.601 luma of the decoded RGB against the source; "flat PSNR" restricts the error to the 8x8
+blocks that are flat in the source (range ≤ 4 levels) — the regions where 0.2.0 showed its
+grain and grey paper.
 
-## Summary (share of cases recovered)
+| photo | texture blocks | PSNR (jpg) | SSIM | flat PSNR | pixels changed | size KiB (jpg) | size KiB (png) |
+|---|---|---|---|---|---|---|---|
+| photo113 | 41 % | 41.4 | 0.989 | 73.2 | 26 % | 242 → 334 | 1 263 |
+| photo23 | 55 % | 40.7 | 0.987 | 71.6 | 35 % | 344 → 420 | 1 760 |
+| photo37 | 33 % | 41.4 | 0.983 | 70.5 | 25 % | 189 → 298 | 1 048 |
+| photo51 | 24 % | 41.8 | 0.989 | 76.5 | 22 % | 161 → 228 | 770 |
+| photo68 | 39 % | 41.1 | 0.980 | 68.2 | 30 % | 270 → 368 | 1 596 |
+| photo84 | 44 % | 41.3 | 0.985 | 73.9 | 29 % | 311 → 405 | 1 639 |
+| photo11 | 7 % | refused (too smooth at 1024²) | | | | | |
+| photo97 | 14 % | refused (too smooth at 1024²) | | | | | |
 
-| group | 0.1.0 balanced | 0.2.0 balanced | 0.1.0 robust | 0.2.0 robust |
-|---|---|---|---|---|
-| all | 108/308 (35 %) | **266/308 (86 %)** | 142/308 (46 %) | **276/308 (90 %)** |
-| base | 6/7 (86 %) | **7/7 (100 %)** | 6/7 (86 %) | **7/7 (100 %)** |
-| recompress | 70/147 (48 %) | **132/147 (90 %)** | 103/147 (70 %) | **140/147 (95 %)** |
-| geometry | 6/98 (6 %) | **81/98 (83 %)** | 6/98 (6 %) | **83/98 (85 %)** |
-| filter | 26/56 (46 %) | **46/56 (82 %)** | 27/56 (48 %) | **46/56 (82 %)** |
+For comparison, cryptwell 0.2.0 `balanced` on photo113: RGB PSNR 30.7 dB (1.0.0: 40.3 dB), dense
+crosshatch grain in every flat region, chroma shifted by more than 8 levels in 23 000 pixels,
+file 242 → 362 KiB (1.0.0: 334 KiB). 1.0.0 changes chroma by more than 8 levels in 831 pixels of
+one million (JPEG chroma quantization level). On flat synthetic images 0.2.0 grew files up to
+11x; 1.0.0 leaves such images untouched and refuses them.
 
-Overall: **250/616 (41 %) → 542/616 (88 %)**.
+PNG output is lossless: the carrier's pixels are exactly the embedded luma (flat PSNR 74–83 dB,
+the residual being YCbCr→RGB rounding of the source's own pixels).
 
-## Per transformation (both profiles, 14 cases each)
+## Dependency on the step (photo113, JPEG)
 
-| transformation | 0.1.0 | 0.2.0 |
+| `Δ_base` | PSNR | SSIM | survives |
+|---|---|---|---|
+| 56 | 39.5 | 0.984 | q50, resize 75 % |
+| 48 (default) | 41.4 | 0.989 | q50, resize 75 % |
+| 40 | 42.3 | 0.992 | q50 |
+| 32 | 44.1 | 0.994 | q75 |
+
+## Recovery
+
+Independent harness (`scripts/cwtest.py`, Pillow 11.3.0 / libjpeg-turbo, exact SHA-256 of the
+note through the real CLI with the receiver's key). Invisible: six real photographs; strong:
+five synthetic images (document, flat, noise, night, screenshot) and two photographs. 23
+transformations each. Cases that returned at the 60 s search budget were re-extracted without
+CPU contention; none of them recovered, so the numbers below are the plain results.
+
+| transformation | invisible (6 photos) | strong (7 images) |
 |---|---|---|
-| none (carrier as written) | 12/14 | **14/14** |
-| recompress q95 | 12/14 | **14/14** |
-| recompress q85 | 12/14 | **14/14** |
-| recompress q75 | 11/14 | **14/14** |
-| recompress q60 | 11/14 | **14/14** |
-| recompress q50 | 11/14 | **14/14** |
-| recompress q40 | 9/14 | **14/14** |
-| recompress q35 | 6/14 | **14/14** |
-| recompress q30 | 5/14 | **14/14** |
-| recompress q25 | 5/14 | **13/14** ⚠ |
-| recompress q20 | 0/14 | **7/14** ⚠ |
-| recompress q10 | 0/14 | **0/14** ✗ |
-| recompress q75 three times | 11/14 | **14/14** |
-| recompress q75, 4:4:4 | 11/14 | **14/14** |
-| recompress q75, progressive | 11/14 | **14/14** |
-| recompress q75, optimized Huffman | 11/14 | **14/14** |
-| convert to grayscale JPEG q75 | 12/14 | **14/14** |
-| lossless PNG round trip | 0/14 | **14/14** |
-| PNG round trip then JPEG q95 | 12/14 | **14/14** |
-| WebP q80 then JPEG q90 | 9/14 | **14/14** |
-| WebP q50 then JPEG q90 | 3/14 | **14/14** |
-| recompress q75 then q95 | 11/14 | **14/14** |
-| resize 1024 -> 1000 px (Lanczos) + q90 | 0/14 | **14/14** |
-| resize to 99 % + q90 | 0/14 | **14/14** |
-| resize to 75 % + q90 | 0/14 | **13/14** ⚠ |
-| resize to 50 % + q90 | 0/14 | **11/14** ⚠ |
-| resize to 150 % + q90 | 0/14 | **14/14** |
-| resize to the same size (bilinear) + q90 | 12/14 | **14/14** |
-| crop 8 px (one block) + q90 | 0/14 | **14/14** |
-| crop 1 px + q90 | 0/14 | **14/14** |
-| crop 4 px per side (half a block) + q90 | 0/14 | **0/14** ✗ |
-| crop 5 % (51 px) per side + q90 | 0/14 | **0/14** ✗ |
-| rotate 90° + q90 | 0/14 | **14/14** |
-| rotate 180° + q90 | 0/14 | **14/14** |
-| flip horizontal + q90 | 0/14 | **14/14** |
-| pad 8 px white border + q90 | 0/14 | **14/14** |
-| Gaussian blur σ 0.5 + q90 | 9/14 | **14/14** |
-| Gaussian blur σ 1.0 + q90 | 0/14 | **10/14** ⚠ |
-| Gaussian blur σ 1.5 + q90 | 0/14 | **0/14** ✗ |
-| unsharp mask (radius 2, 150 %) + q90 | 0/14 | **12/14** ⚠ |
-| brightness × 1.05 + q90 | 8/14 | **14/14** |
-| contrast × 1.05 + q90 | 12/14 | **14/14** |
-| Gaussian noise σ 1 + q90 | 12/14 | **14/14** |
-| Gaussian noise σ 3 + q90 | 12/14 | **14/14** |
+| none, q95, q75, q50 | 6/6 each | 7/7 each (also q35, q30) |
+| q75 three times, grayscale q75, PNG round trip | 6/6 each | 7/7 each |
+| WebP 80 → JPEG 90 | 0/6 | 7/7 |
+| q35 / q20 | 2/6 / 0/6 | 7/7 / 0/7 |
+| resize 1024 → 1000 / → 768 / → 512 | 4/6 / 1/6 / 0/6 | – / 6/7 / 0/7 |
+| crop 8 px (block-aligned) / 4 px / 51 px | 5/6 / 0/6 / 0/6 | 7/7 / 0/7 / – |
+| rotate 90°, flip, pad 8 px | 6/6 each | 7/7 each |
+| blur 0.5 px / 1.0 px | 1/6 / 0/6 | 6/7 / 0/7 |
+| unsharp mask (150 %) | 0/6 | 0/7 |
+| Gaussian noise σ = 3 | 6/6 | 7/7 |
+| **all 23** | **79/138 (57 %)** | **117/154 (76 %)** |
 
-### What still fails in 0.2.0
+**Rating of the `invisible` profile.** Reliable: recompression to JPEG quality 50 and above,
+PNG and grayscale round trips, rotation, flips, padding, mild noise. Marginal (depends on the
+carrier): quality 35, small resizes, 75 % resizing, block-aligned crops, 0.5 px blur. Not
+recovered: WebP transcoding, quality 20 and below, 50 % resizing, crops that are not a multiple
+of 8 pixels, blur of 1 px or more, sharpening. Every failure is a clean exit 2 without output.
 
-* recompress q10: 14 of 14 — dark (b), dark (r), document (b), document (r), flat (b), flat (r), noise (b), noise (r), photo (b), photo (r), screenshot (b), screenshot (r), sky (b), sky (r)
-* crop 4 px per side (half a block) + q90: 14 of 14 — dark (b), dark (r), document (b), document (r), flat (b), flat (r), noise (b), noise (r), photo (b), photo (r), screenshot (b), screenshot (r), sky (b), sky (r)
-* crop 5 % (51 px) per side + q90: 14 of 14 — dark (b), dark (r), document (b), document (r), flat (b), flat (r), noise (b), noise (r), photo (b), photo (r), screenshot (b), screenshot (r), sky (b), sky (r)
-* Gaussian blur σ 1.5 + q90: 14 of 14 — dark (b), dark (r), document (b), document (r), flat (b), flat (r), noise (b), noise (r), photo (b), photo (r), screenshot (b), screenshot (r), sky (b), sky (r)
-* recompress q20: 7 of 14 — dark (b), document (b), flat (b), noise (b), photo (b), screenshot (b), sky (b)
-* Gaussian blur σ 1.0 + q90: 4 of 14 — document (b), document (r), noise (b), noise (r)
-* resize to 50 % + q90: 3 of 14 — document (b), noise (b), noise (r)
-* unsharp mask (radius 2, 150 %) + q90: 2 of 14 — noise (b), noise (r)
-* recompress q25: 1 of 14 — noise (b)
-* resize to 75 % + q90: 1 of 14 — noise (b)
+**Rating of the `strong` profile.** Recompression to quality 30, transcoding, 75 % resizing,
+0.5 px blur, crops by whole blocks, rotation, flips, padding and noise are recovered; quality
+20, 50 % resizing, sub-block crops, 1 px blur and sharpening are not. Compared with 0.2.0
+(83–90 % over its 44-transform matrix) the strong profile loses 1 px blur, sharpening and 50 %
+resizing: one coded byte now lives in a single block, so a damaged block costs a whole byte.
 
-## Cost
+Full tables: `evidence/stress_table_invisible.md`, `evidence/stress_table_strong.md`.
 
-| carrier | source | balanced carrier | robust carrier | luma PSNR balanced / robust |
-|---|---|---|---|---|
-| dark 1024x1024 | 257 KiB | 263 KiB (x1.0) | 289 KiB (x1.1) | 24.7 / 20.9 dB |
-| document 1024x1024 | 223 KiB | 344 KiB (x1.5) | 359 KiB (x1.6) | 17.4 / 15.6 dB |
-| flat 1024x1024 | 18 KiB | 201 KiB (x11.0) | 227 KiB (x12.4) | 31.8 / 28.3 dB |
-| noise 1024x1024 | 994 KiB | 1264 KiB (x1.3) | 1259 KiB (x1.3) | 30.5 / 27.3 dB |
-| photo 1024x1024 | 202 KiB | 365 KiB (x1.8) | 389 KiB (x1.9) | 31.5 / 28.0 dB |
-| screenshot 1024x1024 | 53 KiB | 232 KiB (x4.4) | 260 KiB (x4.9) | 24.3 / 20.9 dB |
-| sky 1024x1024 | 41 KiB | 236 KiB (x5.8) | 263 KiB (x6.4) | 26.9 / 23.7 dB |
+## Runtime (2-core sandbox, 1024x1024)
 
-Runtime: a carrier at its own grid extracts in 576–729 ms (one Argon2id pass); a resized carrier needs the scale sweep (0–19 s); an image in which nothing is found returns after the 60 s search budget. Embedding takes 0.3–0.6 s including read-back verification.
-
-## Reading the numbers
-
-* **Recompression.** 0.2.0 balanced survives q25–q100 on every image that is not pure noise; robust survives q20. Quality 10 destroys both. 0.1.0 failed from q35 down on its own synthetic corpus.
-* **Resize.** Any scale between 1/3x and 2x with the aspect ratio preserved is recovered on photo, sky, document, flat and dark carriers; white noise and documents fail at 50 % (resampling destroys the signal where the content has no structure or has hard edges).
-* **Crops and geometry.** Block-aligned crops (any multiple of 8 px, also 1 px crops that happen to keep the grid), padding, rotation by 90°/180°/270° and flips are recovered. Crops by a fraction of a block (4 px, 51 px) are **not** recovered: the reader cannot find the sub-pixel grid phase, which is a known limit of format v2.
-* **Filters.** Blur up to σ 1.0 is recovered by the gain estimate on every carrier except documents and white noise; σ 1.5 is not recovered. Sharpening (unsharp mask) is recovered on every carrier except white noise.
-* **Documents** were dead carriers in 0.1.0 (`embed` exited 0, `extract` failed). They now carry notes through q25, resizing (except 50 %) and blur up to σ 0.5, at the price of a visible light-gray texture on the page (see evidence/carrier_visual_comparison.png).
-* The cost of robustness is visibility: 28–36 dB luma PSNR on photographs and 11x file growth on a flat gray image.
-
-Raw data: `docs/measurements-v2.json` (this run) and `docs/measurements-0.1.0.json`. Reproduce with `python3 scripts/make_corpus.py corpus 1024` and `python3 scripts/cwtest.py --bin target/release/cryptwell --work /tmp/cw --out docs/measurements-v2.json --jobs 1`. A self-contained Rust harness is available as `cargo run --release --example measure -- docs/measurements-rust.json`.
+embed 0.3–1.0 s (planning probes several code rates; Argon2id dominates) · extract of an intact
+carrier 0.2–0.3 s · rotation 2–6 s · resized carrier 18–40 s when recovered · unrecoverable
+images return after the 60 s search budget.
