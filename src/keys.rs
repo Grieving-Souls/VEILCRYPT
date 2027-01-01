@@ -1,5 +1,5 @@
 //! ML-KEM-768 key files. Format (little-endian):
-//! magic "CWKL" | version u8 (=1) | kind u8 (0 private, 1 public) | kem_id u8 (=1) | reserved u8 |
+//! magic "VCLK" | version u8 (=1) | kind u8 (0 private, 1 public) | kem_id u8 (=1) | reserved u8 |
 //! key_len u16 | key bytes
 //! Private keys are 2400 bytes, public keys 1184 bytes (ML-KEM-768 FIPS 203).
 
@@ -10,7 +10,7 @@ use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
-pub const KEY_MAGIC: &[u8; 4] = b"CWKL";
+pub const KEY_MAGIC: &[u8; 4] = b"VCLK";
 pub const KEM_ID_ML_KEM_768: u8 = 1;
 pub const PRIVATE_LEN: usize = 2400;
 pub const PUBLIC_LEN: usize = 1184;
@@ -89,7 +89,7 @@ pub fn serialize(kind: KeyKind, key: &[u8]) -> Vec<u8> {
 }
 
 pub fn parse(data: &[u8]) -> Result<(KeyKind, Vec<u8>)> {
-    let bad = || Error::new(ErrorKind::BadKey, "not a Cryptwell key file");
+    let bad = || Error::new(ErrorKind::BadKey, "not a VeilCrypt key file");
     if data.len() < 10 || &data[..4] != KEY_MAGIC || data[4] != 1 || data[7] != 0 || data[6] != KEM_ID_ML_KEM_768 {
         return Err(bad());
     }
