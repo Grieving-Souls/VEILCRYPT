@@ -1,5 +1,7 @@
 # Using `cry` and `crytui`
 
+This guide covers official VeilCrypt version 2 (release v1.0.0), using carrier format v3.
+
 VeilCrypt provides two interfaces to the same operations:
 
 - `cry` is the command line interface, useful for scripts and repeatable commands.
