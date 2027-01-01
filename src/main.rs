@@ -1,19 +1,20 @@
-//! Cryptwell CLI: keygen | embed | extract | inspect
-//!
-//! Exit codes: 0 ok, 1 usage/parameters, 2 recovery failure, 3 credentials,
-//! 4 capacity, 5 I/O, 6 internal.
+// VeilCrypt CLI: keygen | embed | extract | inspect
+//
+// Exit codes: 0 ok, 1 usage/parameters, 2 recovery failure, 3 credentials,
+// 4 capacity, 5 I/O, 6 internal.
 
 use clap::{Parser, Subcommand, ValueEnum};
-use cryptwell::error::{Error, ErrorKind, ExitCode};
-use cryptwell::frame::Profile;
-use cryptwell::keys::{self, KeyKind};
-use cryptwell::util;
+use veilcrypt::error::{Error, ErrorKind, ExitCode};
+use veilcrypt::frame::Profile;
+use veilcrypt::OutputFormat;
+use veilcrypt::keys::{self, KeyKind};
+use veilcrypt::util;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode as ProcessExit;
 
 #[derive(Parser)]
-#[command(name = "cryptwell", version, about = "Carry an encrypted note inside a JPEG image", long_about = None)]
+#[command(name = "cry", version, about = "Carry an encrypted note inside a JPEG or PNG image with no visible change", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -21,19 +22,30 @@ struct Cli {
 
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
 enum ProfileArg {
-    /// Base QIM step 64, 2x chip repetition: higher capacity.
-    Balanced,
-    /// Base QIM step 96, 4x chip repetition: lower capacity, more resilient.
-    Robust,
+    /// Perceptually gated: chips only where the image's own texture masks them; flat images may be refused.
+    Invisible,
+    /// Every position carries a chip (visible in flat areas): for documents, screenshots and flat images.
+    Strong,
+    /// Higher redundancy for lossy messaging-app transcodes; recovery is not guaranteed.
+    Whatsapp,
 }
 
 impl From<ProfileArg> for Profile {
     fn from(p: ProfileArg) -> Profile {
         match p {
-            ProfileArg::Balanced => Profile::BALANCED,
-            ProfileArg::Robust => Profile::ROBUST,
+            ProfileArg::Invisible => Profile::INVISIBLE,
+            ProfileArg::Strong => Profile::STRONG,
+            ProfileArg::Whatsapp => Profile::WHATSAPP,
         }
     }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, ValueEnum)]
+enum FormatArg {
+    /// Lossy JPEG at quality 97: small files.
+    Jpg,
+    /// Lossless PNG: no encoding loss at all.
+    Png,
 }
 
 #[derive(Subcommand)]
@@ -47,17 +59,17 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Encrypt a UTF-8 note into a JPEG for the sender and the receiver
+    /// Encrypt a UTF-8 note into an image for the sender and the receiver
     Embed {
         /// Source image (JPEG, PNG or WebP)
         #[arg(long)]
         input: PathBuf,
-        /// Output JPEG (must not exist unless --force)
+        /// Output image (must not exist unless --force)
         #[arg(long)]
         output: PathBuf,
-        /// Sender's public key file
+        /// Sender's private key file (the sender's copy of the key is derived from it)
         #[arg(long)]
-        sender_pub: PathBuf,
+        sender_key: PathBuf,
         /// Receiver's public key file
         #[arg(long)]
         receiver_pub: PathBuf,
@@ -67,14 +79,17 @@ enum Cmd {
         /// Read the passphrase (one line) from this inherited file descriptor instead of prompting (without it, stdin is used when it is not a terminal)
         #[arg(long)]
         passphrase_fd: Option<i32>,
-        #[arg(long, value_enum, default_value_t = ProfileArg::Balanced)]
+        #[arg(long, value_enum, default_value_t = ProfileArg::Invisible)]
         profile: ProfileArg,
+        /// Output container (default: lossless PNG; use jpg for a smaller carrier)
+        #[arg(long, value_enum)]
+        format: Option<FormatArg>,
         #[arg(long)]
         force: bool,
     },
     /// Recover the note using either recipient's private key and the passphrase
     Extract {
-        /// Carrier JPEG
+        /// Carrier image (JPEG or PNG)
         #[arg(long)]
         input: PathBuf,
         /// Private key file (sender's or receiver's)
@@ -96,7 +111,7 @@ enum Cmd {
 }
 
 fn load_key(path: &PathBuf, want: KeyKind) -> Result<Vec<u8>, Error> {
-    let data = util::read_file(path)?;
+    let data = zeroize::Zeroizing::new(util::read_file(path)?);
     let (kind, key) = keys::parse(&data)?;
     if kind != want {
         return Err(Error::new(ErrorKind::BadKey, format!("{} is not a {} key file", path.display(), if want == KeyKind::Private { "private" } else { "public" })));
@@ -123,8 +138,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("fingerprint: {}", keys::fingerprint(&kp.public));
             eprintln!("Keep the private key file private; share only the .pub file.");
         }
-        Cmd::Embed { input, output, sender_pub, receiver_pub, message_file, passphrase_fd, profile, force } => {
-            let sender = load_key(&sender_pub, KeyKind::Public)?;
+        Cmd::Embed { input, output, sender_key, receiver_pub, message_file, passphrase_fd, profile, format, force } => {
+            let sender = zeroize::Zeroizing::new(load_key(&sender_key, KeyKind::Private)?);
             let receiver = load_key(&receiver_pub, KeyKind::Public)?;
             let message = util::read_message(message_file.as_deref())?;
             if message.is_empty() {
@@ -136,28 +151,37 @@ fn run(cli: Cli) -> Result<(), Error> {
             };
             let source = util::read_file(&input)?;
             let profile: Profile = profile.into();
-            let jpeg = cryptwell::embed(&source, &message, &passphrase, &sender, &receiver, profile)?;
+            let format = match format {
+                Some(f) => match f {
+                    FormatArg::Jpg => OutputFormat::Jpeg,
+                    FormatArg::Png => OutputFormat::Png,
+                },
+                // Default to PNG so embedding does not introduce another lossy JPEG
+                // generation. Use --format jpg only when a smaller carrier is needed.
+                None => OutputFormat::Png,
+            };
+            let image = veilcrypt::embed(&source, &message, &passphrase, &sender, &receiver, profile, format)?;
             if output.exists() && !force {
                 return Err(Error::new(ErrorKind::Io, format!("{}: already exists (use --force to overwrite)", output.display())));
             }
-            util::write_new(&output, &jpeg, false, force)?;
-            eprintln!("embedded {} message bytes into {} (profile: {}, verified by read-back)", message.len(), output.display(), profile.name);
+            util::write_new(&output, &image, false, force)?;
+            eprintln!("embedded {} message bytes into {} (profile: {}, {:?}, verified by read-back)", message.len(), output.display(), profile.name, format);
             eprintln!("Recovery is measured for JPEG recompression, resizing, cropping, rotation and common filters; see docs/MEASUREMENTS.md.");
         }
         Cmd::Extract { input, key, out, passphrase_fd, force } => {
-            let private = load_key(&key, KeyKind::Private)?;
+            let private = zeroize::Zeroizing::new(load_key(&key, KeyKind::Private)?);
             let passphrase = match passphrase_fd {
                 Some(fd) => util::read_passphrase_fd(fd)?,
                 None => util::prompt_passphrase(false)?,
             };
-            let jpeg = util::read_file(&input)?;
-            let message = cryptwell::extract(&jpeg, &passphrase, &private)?;
+            let image = util::read_file(&input)?;
+            let message = veilcrypt::extract(&image, &passphrase, &private)?;
             match out {
                 Some(path) => {
                     if path.exists() && !force {
                         return Err(Error::new(ErrorKind::Io, format!("{}: already exists (use --force to overwrite)", path.display())));
                     }
-                    util::write_new(&path, &message, false, force)?;
+                    util::write_new(&path, &message, true, force)?;
                     eprintln!("wrote {} bytes to {}", message.len(), path.display());
                 }
                 None => {
@@ -167,15 +191,17 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
         }
         Cmd::Inspect { input } => {
-            let jpeg = util::read_file(&input)?;
-            let r = cryptwell::inspect(&jpeg)?;
+            let image = util::read_file(&input)?;
+            let r = veilcrypt::inspect(&image)?;
             println!("image: {}x{} ({} full 8x8 luma blocks)", r.width, r.height, r.blocks);
-            println!("payload positions: {}", r.payload_positions);
-            println!("capacity (balanced): up to {} compressed message bytes", r.capacity_balanced);
-            println!("capacity (robust):   up to {} compressed message bytes", r.capacity_robust);
+            println!("payload positions: {} ({:.0}% pass the perceptual gate)", r.payload_positions, 100.0 * r.usable_fraction);
+            println!("capacity (invisible): up to {} compressed message bytes", r.capacity_invisible);
+            println!("capacity (strong):    up to {} compressed message bytes", r.capacity_strong);
+            println!("capacity (whatsapp):  up to {} compressed message bytes", r.capacity_whatsapp);
+            println!("WhatsApp mode is experimental; sending as a document avoids WhatsApp photo recompression.");
             match r.bootstrap {
-                Some(b) => println!("cryptwell bootstrap: present (format 2, profile {}, grid {}x{} blocks, frame {} bytes)", Profile::from_id(b.profile)?.name, b.blocks_w, b.blocks_h, b.frame_len),
-                None => println!("cryptwell bootstrap: not detected"),
+                Some(b) => println!("veilcrypt bootstrap: present (format 3, profile {}, grid {}x{} blocks, frame {} bytes)", Profile::from_id(b.profile)?.name, b.blocks_w, b.blocks_h, b.frame_len),
+                None => println!("veilcrypt bootstrap: not detected"),
             }
         }
     }
@@ -188,7 +214,7 @@ fn main() -> ProcessExit {
         Ok(()) => ProcessExit::SUCCESS,
         Err(e) => {
             let code = ExitCode::for_kind(e.kind);
-            eprintln!("cryptwell: {e}");
+            eprintln!("veilcrypt: {e}");
             ProcessExit::from(code as u8)
         }
     }
