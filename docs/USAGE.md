@@ -1,6 +1,6 @@
 # Using `cry` and `crytui`
 
-This guide covers official VeilCrypt version 2 (release v1.0.0), using carrier format v3.
+This guide covers VeilCrypt v1.0.0.
 
 VeilCrypt provides two interfaces to the same operations:
 
@@ -179,6 +179,8 @@ message from a UTF-8 file; without it, `cry embed` reads the message from standa
 
 ## Use the interactive `crytui`
 
+[Open the CryTUI action-flow preview](crytui-preview.html) to see the screens.
+
 Start the terminal interface:
 
 ```sh
@@ -214,4 +216,4 @@ output file path was supplied.
 
 - [Security guidance](SECURITY.md)
 - [Measured image recovery and capacity](MEASUREMENTS.md)
-- [Format v3 specification](FORMAT-v3.md)
+- [Carrier format specification](FORMAT-v3.md)
