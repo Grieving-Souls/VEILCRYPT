@@ -9,11 +9,11 @@ The carrier is a normal JPEG or PNG. Recovery after recompression, resizing, cro
 and filters is **measured**, not promised (see [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md)),
 and every carrier is verified by reading it back before it is written.
 
-## Official Version 2 (release v1.0.0; format v3)
+## VeilCrypt v1.0.0
 
 Version 0.2.0 (Cryptwell) was robust but easy to spot: it modified every 8x8 block of the image,
-shifted white paper to grey and added a visible crosshatch grain to skies and walls. Official VeilCrypt
-version 2, released as v1.0.0, redesigns the signal layer around **perceptual gating**:
+shifted white paper to grey and added a visible crosshatch grain to skies and walls. Release v1.0.0
+redesigns the signal layer around **perceptual gating**:
 
 * **Chips only where the image hides them.** A block carries data only when its own texture
   (the energy of the AC coefficients the chips never touch) is at least a fixed gate. The
@@ -122,37 +122,34 @@ failure · 5 I/O · 6 internal.
 
 ## Layout
 
-    src/main.rs         CLI (clap), exit codes, user messages
-    src/tui.rs          CRY terminal UI, forms, operation worker and passphrase pipe
-    src/lib.rs          embed / extract / inspect, read-back verification, geometric search, planning
-    src/envelope.rs     v2 envelope: Argon2id, HKDF, ML-KEM, AEAD, DEFLATE
-    src/keys.rs         ML-KEM-768 key files and fingerprint
-    src/frame.rs        bootstrap, RS coding with adaptive rate, block-aligned bytes, dither
-    src/rs.rs           systematic RS(255,k) over GF(256), errors-and-erasures decoding
-    src/jpeg_signal.rs  DCT, QIM chips, perceptual gate, luma-plane embedding, resampling, decoding
-    src/prng.rs         specified splitmix64-based PRNG for placement and dither
-    tests/              CLI integration and cross-platform fixture tests
-    examples/make_fixtures.rs  regenerates the interop fixture set
-    fixtures/v3/        interop fixture: carriers (JPEG, PNG, strong), test keys, expected message
-    scripts/cwtest.py   independent stress harness (Pillow / libjpeg-turbo)
-    scripts/vcquality.py  quality probe (PSNR, SSIM, flat-region PSNR, colour shift)
-    docs/FORMAT-v3.md   byte-level format specification
-    docs/SECURITY.md    threat model and security rules
-    docs/MEASUREMENTS.md measured quality, recovery, capacity, runtime
-
+    src/main.rs         CLI, exit codes and user messages
+    src/tui.rs          CryTUI terminal interface
+    src/bin/            cry and crytui launchers
+    src/lib.rs          embed, extract, inspect and read-back verification
+    src/envelope.rs     v2 encryption envelope
+    src/frame.rs        bootstrap, framing and Reed–Solomon coding
+    src/jpeg_signal.rs  image signal embedding and recovery
+    src/keys.rs         ML-KEM-768 key files and fingerprints
+    src/prng.rs, rs.rs, util.rs  placement, error correction and utilities
+    docs/               usage, security, measurements and carrier specification
+    docs/crytui-preview.html  static action-flow preview
+    fixtures/v2/        historical v2 test vectors (not for the current release)
+    legacy-v2/          historical v2 specifications, tools and tests
 ## Graph interleaving and WhatsApp mode
 
 New embeds use a keyed graph-walk permutation for payload block placement and a keyed permutation
 of the eight bit-to-DCT-slot assignments. The mapping is selected by a bootstrap mode bit; legacy
-v3 carriers continue to use their original block walk and identity bit-slot mapping, and remain
-readable. Reed–Solomon coding and repeated chips are retained. The `whatsapp`
-profile increases repetition to four and slightly raises the chip step while keeping perceptual
+carriers continue to use their original block walk and identity bit-slot mapping, and remain
+readable. Reed–Solomon coding and repeated chips are retained. The `whatsapp` profile increases repetition to four and slightly raises the chip step while keeping perceptual
 gating, trading capacity for a better chance after lossy transcoding. This is experimental: WhatsApp
 may resize, crop, recompress, or otherwise transform images, and no profile guarantees recovery.
 For the best chance of preserving the carrier, send it as a document rather than as a photo.
 
 `cry` is the short CLI name; `veilcrypt` remains available for compatibility. `crytui` opens the
 interactive terminal menu.
+
+See the [CryTUI action-flow preview](docs/crytui-preview.html) for the keygen, embed, extract and
+inspect screens.
 
 ## Known limits
 
@@ -167,8 +164,7 @@ interactive terminal menu.
   enough texture at 1024x1024; the tool says so instead of degrading the picture.
 * Aspect-ratio changes, small-angle rotations and crops that remove most of the image are not
   recovered.
-* The format is **v3**: see `docs/FORMAT-v3.md` before relying on it for interoperability with
-  other implementations.
+* For interoperability details, consult the carrier-format documentation under `docs/`.
 
 ## License
 
