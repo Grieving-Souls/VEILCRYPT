@@ -179,7 +179,7 @@ message from a UTF-8 file; without it, `cry embed` reads the message from standa
 
 ## Use the interactive `crytui`
 
-[Open the CryTUI action-flow preview](crytui-preview.html) to see the screens.
+[See the animated CryTUI preview](crytui-preview.gif) for the menu and action screens.
 
 Start the terminal interface:
 
